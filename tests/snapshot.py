@@ -64,6 +64,31 @@ echo '[{"id":"Wireguard2","state":"up","description":"Demo","extra":"PRIVATE_TES
                     assert 'Wireguard2' in page.inner_text('#details')
                     page.click('#theme')
                 assert page.evaluate('document.documentElement.scrollWidth')<=width
+    # Serve the actual editor template and intercept only its network boundary.
+    page.close()
+    editor=browser.new_page()
+    editor.set_default_timeout(2000)
+    editor.on('pageerror',lambda e:errors.append(str(e)))
+    token='a'*48
+    html=subprocess.check_output(['sh'],input=script.encode(),env=dict(os.environ,KVAS_EDIT_TOKEN=token)).decode()
+    plans=[]
+    def endpoint(route):
+        if route.request.url.endswith('/plan.cgi'):
+            plans.append((route.request.headers.get('x-kvas-token'),route.request.post_data))
+            route.fulfill(status=200,body='QUEUED')
+        else:
+            route.fulfill(content_type='text/html; charset=utf-8',body=html)
+    editor.route('https://example.test/**',endpoint)
+    editor.goto('https://example.test/')
+    editor.fill('#names','https://WWW.Example.com/path\n*.demo.test\n*.demo.test')
+    editor.click('#add')
+    assert editor.locator('#changes .line').count()==2
+    editor.click('[aria-label="Удалить host1.example.org"]')
+    editor.click('#send')
+    editor.wait_for_selector('text=План передан',timeout=2000)
+    assert len(plans)==1 and plans[0][0]==token
+    assert plans[0][1].splitlines()[1:]==['+www.example.com','+*.demo.test','-host1.example.org']
+    assert len(plans[0][1].splitlines()[0])==64
     (work/'hosts.list').write_bytes(b'x'*262145)
     assert snapshot().returncode != 0
     assert not errors and not network,(errors,network)
