@@ -36,24 +36,70 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 cd "$tmp"
 mkdir packages www
+feed=${2:-}
+case "$feed" in
+    "") ;;
+    mipselsf-k3.4)
+        opkg print-architecture | grep -q '^arch mipsel-3[.]4 ' || fail 'Expected mipsel-3.4'
+        base="https://bin.entware.net/$feed"
+        ;;
+    *) fail 'Unsupported HTTPS feed' ;;
+esac
+fetch_https() {
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 90 "$base/$1" -o "$2" ||
+        fail "HTTPS download failed for $1"
+}
+get_https_package() {
+    if [ ! -f "$tmp/records" ]; then
+        fetch_https Packages.gz "$tmp/index.gz"
+        gzip -t "$tmp/index.gz" || fail 'Invalid Packages.gz'
+        gzip -dc "$tmp/index.gz" | awk '
+            {sub(/\r$/, "")}
+            /^Package: / {p=$2; f=h=""}
+            /^Filename: / {f=$2; sub(/^\.\//,"",f)}
+            tolower($1)=="sha256sum:" {h=tolower($2)}
+            p ~ /^lighttpd(-mod-(auth|authn_file|openssl))?$/ && f && h {
+                print p, f, h; p=""
+            }' > "$tmp/records"
+        rm -f "$tmp/index.gz"
+    fi
+    record=$(awk -v name="$pkg" '$1==name {print $2,$3}' "$tmp/records")
+    file=${record%% *}
+    expected=${record#* }
+    case "$file" in
+        "" ) fail "No SHA256 record for $pkg in HTTPS index" ;;
+        *[!a-zA-Z0-9_.+-]*) fail 'Invalid package filename' ;;
+        "${pkg}_"*_mipsel-3.4.ipk) ;;
+        *) fail "Unexpected architecture or filename for $pkg" ;;
+    esac
+    [ "${#expected}" = 64 ] || fail "Invalid SHA256 record for $pkg"
+    printf 'SHA256sum: %s\n' "$expected" > meta
+    fetch_https "$file" "$file"
+}
 get_package() {
     pkg=$1
     mkdir "$tmp/packages/$pkg"
     cd "$tmp/packages/$pkg"
-    opkg info "$pkg" > meta
-    if ! grep -iq "^SHA256sum:" meta; then
-        for index in /opt/var/opkg-lists/* /opt/var/lib/opkg/lists/*; do
-            [ -f "$index" ] || continue
-            awk -v p="$pkg" '/^Package: / {matchpkg=($2==p)} matchpkg && tolower($1)=="sha256sum:" {print}' "$index" >> meta
-        done
+    if [ -n "$feed" ]; then
+        get_https_package
+    else
+        opkg info "$pkg" > meta
+        if ! grep -iq "^SHA256sum:" meta; then
+            for index in /opt/var/opkg-lists/* /opt/var/lib/opkg/lists/*; do
+                [ -f "$index" ] || continue
+                awk -v p="$pkg" '/^Package: / {matchpkg=($2==p)} matchpkg && tolower($1)=="sha256sum:" {print}' "$index" >> meta
+            done
+        fi
+        opkg download "$pkg" || fail "Cannot download $pkg"
     fi
-    opkg download "$pkg" || fail "Cannot download $pkg"
     set -- ./*.ipk
     [ "$#" = 1 ] && [ -f "$1" ] || fail "Missing archive for $pkg"
     hash=$(sha256sum "$1" | awk '{print $1}')
     [ -n "$hash" ] && [ "${#hash}" = 64 ] || fail "Cannot hash $pkg"
-    awk -v h="$hash" 'tolower($1)=="sha256sum:" && $2==h {ok=1} END{exit !ok}' meta ||
-        fail "SHA256 missing or mismatched for $pkg. Check opkg lists."
+    grep -iq '^SHA256sum:' meta || fail "No SHA256 in local metadata for $pkg"
+    awk -v h="$hash" 'tolower($1)=="sha256sum:" && tolower($2)==h {ok=1} END{exit !ok}' meta ||
+        fail "SHA256 mismatch for $pkg. Refusing to unpack."
+    echo "$pkg: SHA256 OK"
     if tar -tzf "$1" > files 2>/dev/null; then
         member=$(awk '/^(\.\/)?data\.tar\.gz$/{print;exit}' files)
         [ -n "$member" ] || fail 'Unsupported IPK data archive'
