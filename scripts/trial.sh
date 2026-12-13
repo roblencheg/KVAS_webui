@@ -185,23 +185,40 @@ start_server(){
     kill -0 "$pid" 2>/dev/null || fail 'Start failed'
     awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || fail 'Privileges not dropped'
 }
+probe_http(){
+    curl -q --silent --show-error --noproxy '*' --http1.1 --max-time 6 \
+        --cacert "$tmp/cert.pem" --output "$tmp/result" --write-out '%{http_code}' "$@"
+}
+probe_access(){
+    url="https://$ip:8787"
+    code=$(probe_http "$url/") || fail 'Local HTTPS check failed'
+    echo "AUTH anonymous: HTTP $code (expected 401)"
+    [ "$code" = 401 ] || fail 'Expected an authentication challenge'
+    code=$(probe_http --header "@$tmp/probe.headers" "$url/") || fail 'Authenticated HTTPS check failed'
+    echo "AUTH login: HTTP $code (expected 200)"
+    [ "$code" = 200 ] || fail 'Login failed before CGI. No plan submitted.'
+    grep -Fq -f "$tmp/token" "$tmp/result" || fail 'Wrong session in authenticated response'
+}
 probe_plan(){
     # Exercise the same endpoint as the browser. No real list hash or KVAS commands.
     probe=0000000000000000000000000000000000000000000000000000000000000000
     probe="$probe
 +probe.invalid"
     : > pending
-    code=$(printf 'user = "kvas:%s"\nheader = "X-Kvas-Token: %s"\n' "$pass" "$KVAS_EDIT_TOKEN" |
-        curl -q --config - --silent --show-error --max-time 6 --noproxy '*' \
-        --cacert "$tmp/cert.pem" --header "Origin: https://$ip:8787" \
-        --header 'Content-Type: text/plain' --data-binary "$probe" \
-        --output "$tmp/result" --write-out '%{http_code}' "https://$ip:8787/plan.cgi") || code=000
+    code=$(probe_http --header "@$tmp/probe.headers" --header "Origin: $url" \
+        --header 'Content-Type: text/plain' --data-binary "$probe" "$url/plan.cgi") || code=000
+    echo "CGI POST: HTTP $code"
     received=$(head -c 100 pending)
     : > pending
     [ "$code" = 200 ] && [ "$(cat result)" = QUEUED ] && [ "$received" = "$probe" ]
 }
 if [ -n "$extra" ]; then
     command -v curl >/dev/null || fail 'curl required for the CGI self-test'
+    # Keep the credentials out of curl's argument list and the document root.
+    basic=$(printf 'kvas:%s' "$pass" | openssl base64 -A)
+    [ "${#basic}" = 40 ] || fail 'Basic credential encoding failed'
+    printf 'Authorization: Basic %s\nX-Kvas-Token: %s\n' "$basic" "$KVAS_EDIT_TOKEN" > probe.headers
+    unset basic
     ready=no
     for shell in /opt/bin/sh /opt/bin/ash /bin/sh; do
         [ -x "$shell" ] || continue
@@ -209,8 +226,10 @@ if [ -n "$extra" ]; then
         cp base.conf trial.conf
         printf 'cgi.assign = (".cgi" => "%s")\n' "$shell" >> trial.conf
         start_server
+        probe_access
         if probe_plan; then
             echo "CGI OK: $shell (queue cleared)"
+            rm -f probe.headers result
             ready=yes
             break
         fi
