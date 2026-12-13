@@ -174,7 +174,7 @@ input{margin-top:14px}.hero h2,.line{overflow-wrap:anywhere}
 HTML
 printf '<div hidden id="snapshot" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
-<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.2-preview<br>Только чтение</footer></aside>
+<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.3<br>Только чтение</footer></aside>
 <div id="shade"></div>
 <main><article><header><div class="row"><button id="menu" aria-label="Меню"></button><h1>Обзор</h1></div><div class="row"><span class="badge">Снимок</span><button id="theme" aria-label="Сменить тему"></button></div></header>
 <div id="overview"><section class="hero"><div class="row" id="version"></div><h2 id="vpnName"></h2><p id="vpnStatus"></p><p id="time"></p><button class="primary" id="openList">Открыть список</button></section>
@@ -321,7 +321,7 @@ function plan(){
 }
 if(editor){
  $('#editor').hidden=false;
- $('footer').textContent='WebUI 0.2.2 · Правки через SSH';
+ $('footer').textContent='WebUI 0.2.3 · Правки через SSH';
  details[6][0][1]='Подтверждение в SSH';
  $('#add').onclick=()=>{
   const raw=$('#names').value.split(/\r?\n/).filter(s=>s.trim());
