@@ -1,7 +1,7 @@
 """Integration test for a local unprivileged Linux build of lighttpd 1.4.85.
 Usage: python tests/trial.py /path/to/meson/build/src
 """
-import sys, tempfile, subprocess, os, tarfile
+import gzip, hashlib, sys, tempfile, subprocess, os, tarfile
 from pathlib import Path
 
 assert os.getuid() != 0, 'Run tests without root privileges'
@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory() as td:
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
     (d/'opkg').write_text('''#!/bin/sh
 case "$1" in
+print-architecture) echo "arch mipsel-3.4 150" ;;
 info) echo "SHA256sum: $(sha256sum "$fixtures/$2.ipk" | cut -d" " -f1)" ;;
 download) cp "$fixtures/$2.ipk" . ;;
 esac
@@ -31,24 +32,44 @@ esac
             data.add(src/f,arcname='./opt/'+('sbin/' if base else 'lib/lighttpd/')+f)
         with tarfile.open(d/(pkg+'.ipk'),'w:gz') as archive:
             archive.add(d/'data.tar.gz',arcname='./data.tar.gz')
-    p=subprocess.Popen(['sh',str(d/'trial.sh')],env=dict(os.environ,fixtures=td),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
-    try:
-        for line in p.stdout:
-            if line.startswith('Password: '): pw=line.split()[1]
-            if line.startswith('Open the URL'): break
-        else: raise RuntimeError('trial did not start')
-        def check(code,*args):
-            result=subprocess.check_output(['curl','--noproxy','*','--max-time','4','-ksS','-w','%{http_code}',*args,'https://127.0.0.1:8787/']).decode()
-            assert result.endswith(str(code)),result
-            assert ('read-only' in result)==(code==200)
-        check(401)
-        check(401,'-u','kvas:incorrect')
-        check(200,'-u','kvas:'+pw)
-        check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
-        p.communicate('\n',timeout=5)
-        assert p.returncode==0
-        print('HTTPS, auth, subnet and stop checks passed')
-    finally:
-        if p.poll() is None:
-            p.terminate()
-            p.wait(timeout=5)
+    index = ''
+    for archive in d.glob('*.ipk'):
+        filename = archive.stem + '_1.4.85-1_mipsel-3.4.ipk'
+        (d/filename).write_bytes(archive.read_bytes())
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        index += f'Package: {archive.stem}\nFilename: {filename}\nSHA256sum: {digest}\n\n'
+    (d/'curl').write_text("""#!/bin/sh
+while [ "$#" -gt 3 ]; do shift; done
+[ "$1" = "https://bin.entware.net/mipselsf-k3.4/${1##*/}" ] || exit 1
+cp "$fixtures/${1##*/}" "$3"
+""")
+    (d/'curl').chmod(0o700)
+    cmd=['sh',str(d/'trial.sh'),'127.0.0.1','mipselsf-k3.4']
+    for bad, expected in [(index.replace('SHA256sum:', 'Missing:'), 'No SHA256 record'),
+                          (index.replace('SHA256sum: ', 'SHA256sum: ' + '0'*64 + ' '), 'SHA256 mismatch')]:
+        (d/'Packages.gz').write_bytes(gzip.compress(bad.encode()))
+        result=subprocess.run(cmd, env=dict(os.environ,fixtures=td),capture_output=True,text=True)
+        assert result.returncode and expected in result.stderr, result.stderr
+    (d/'Packages.gz').write_bytes(gzip.compress(index.encode()))
+    for args in [cmd[:2],cmd]:
+        p=subprocess.Popen(args,env=dict(os.environ,fixtures=td),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        try:
+            for line in p.stdout:
+                if line.startswith('Password: '): pw=line.split()[1]
+                if line.startswith('Open the URL'): break
+            else: raise RuntimeError('trial did not start')
+            def check(code,*args):
+                result=subprocess.check_output(['curl','--noproxy','*','--max-time','4','-ksS','-w','%{http_code}',*args,'https://127.0.0.1:8787/']).decode()
+                assert result.endswith(str(code)),result
+                assert ('read-only' in result)==(code==200)
+            check(401)
+            check(401,'-u','kvas:incorrect')
+            check(200,'-u','kvas:'+pw)
+            check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
+            p.communicate('\n',timeout=5)
+            assert p.returncode==0
+            print('HTTPS, auth, subnet and stop checks passed')
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=5)
