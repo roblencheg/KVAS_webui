@@ -140,8 +140,55 @@ pass=$(openssl rand -hex 12)
 [ "${#pass}" = 24 ] || fail 'Cannot generate password'
 hash=$(printf '%s\n' "$pass" | openssl passwd -apr1 -stdin)
 printf 'kvas:%s\n' "$hash" > users
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
-    -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -keyout key.pem -out cert.pem
+trust="$tmp/cert.pem"
+case "${4:-}" in
+    "")
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -keyout key.pem -out cert.pem
+        ;;
+    local-tls)
+        tls=/opt/etc/kvas-webui-tls
+        if [ ! -e "$tls" ]; then
+            # The issuer key lives only in the private temporary directory.
+            mkdir issuer
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256 -days 366 \
+                -subj "/CN=KVAS WebUI Local $ip" -keyout issuer/key -out ca.pem \
+                -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+                -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+                -addext 'extendedKeyUsage=serverAuth'
+            openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+                -subj "/CN=$ip" -keyout key.pem -out issuer/request
+            cat > issuer/extensions <<EXT
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=IP:$ip
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EXT
+            openssl x509 -req -in issuer/request -CA ca.pem -CAkey issuer/key -set_serial 1 \
+                -days 365 -sha256 -extfile issuer/extensions -out cert.pem
+            rm -rf issuer
+            openssl verify -purpose sslserver -verify_ip "$ip" -CAfile ca.pem cert.pem
+            mkdir -m 700 "$tls" || fail 'Cannot create private TLS directory'
+            cp ca.pem cert.pem key.pem "$tls/"
+        else
+            [ -d "$tls" ] && [ ! -L "$tls" ] && [ "$(stat -c '%u:%a' "$tls")" = "0:700" ] ||
+                fail 'Expected a root-only TLS directory (0700)'
+            for f in ca.pem cert.pem key.pem; do
+                [ -f "$tls/$f" ] && [ ! -L "$tls/$f" ] || fail 'Incomplete TLS store'
+                cp "$tls/$f" "$f"
+            done
+        fi
+        openssl verify -purpose sslserver -verify_ip "$ip" -CAfile ca.pem cert.pem ||
+            fail 'Check router clock, certificate expiry and LAN IP. See docs/trial.md'
+        openssl x509 -in ca.pem -outform DER -out ca.der
+        echo "CA SHA256: $(sha256sum ca.der | awk '{print $1}')"
+        openssl x509 -in cert.pem -noout -enddate
+        trust="$tmp/ca.pem"
+        ;;
+    *) fail 'Unknown TLS mode' ;;
+esac
 cat > trial.conf <<CONF
 server.modules = ("mod_access", "mod_openssl", "mod_auth", "mod_authn_file")
 server.bind = "$ip"
@@ -173,7 +220,7 @@ server.max-request-size = 24
 CONF
 fi
 chmod 711 "$tmp"
-chown "$uid" users www/index.html cert.pem key.pem
+chown "$uid" users www/index.html
 chmod 400 users www/index.html cert.pem key.pem
 chmod 711 www
 start_server(){
@@ -186,7 +233,7 @@ start_server(){
 }
 probe_http(){
     curl -q --silent --show-error --noproxy '*' --http1.1 --max-time 6 \
-        --cacert "$tmp/cert.pem" --output "$tmp/result" --write-out '%{http_code}' "$@"
+        --cacert "$trust" --output "$tmp/result" --write-out '%{http_code}' "$@"
 }
 probe_access(){
     url="https://$ip:8787"
