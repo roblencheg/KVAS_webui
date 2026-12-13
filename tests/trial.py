@@ -61,6 +61,12 @@ cp "$fixtures/${1##*/}" "$3"
         result=subprocess.run(cmd, env=dict(os.environ,fixtures=td),capture_output=True,text=True)
         assert result.returncode and expected in result.stderr, result.stderr
     (d/'Packages.gz').write_bytes(gzip.compress(index.encode()))
+    # If credentials are rejected, fail before any POST, without printing the password.
+    (d/'reject.sh').write_text(t.replace(' | openssl base64 -A)', ' | sed s/kvas:/kvas:X/ | openssl base64 -A)'))
+    rejected=subprocess.run(['sh',str(d/'reject.sh'),*cmd[2:],'edit'],env=dict(os.environ,fixtures=td),
+                            capture_output=True,text=True,timeout=10)
+    assert rejected.returncode and 'AUTH login: HTTP 401' in rejected.stdout, rejected.stderr
+    assert 'Password:' not in rejected.stdout and 'CGI POST:' not in rejected.stdout
     for args in [cmd[:2],cmd,cmd+['edit']]:
         if args[-1]=='edit':
             (d/'snapshot.sh').write_text('echo "read-only $KVAS_EDIT_TOKEN"')
@@ -82,6 +88,10 @@ cp "$fixtures/${1##*/}" "$3"
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
             if args[-1]=='edit':
                 assert any('CGI failed:' in l or 'CGI test: ' + str(broken) in l for l in lines)
+                assert any('AUTH anonymous: HTTP 401' in l for l in lines)
+                assert any('AUTH login: HTTP 200' in l for l in lines)
+                assert any('CGI POST: HTTP 200' in l for l in lines)
+                assert not Path(f'/proc/{p.pid}/cwd/probe.headers').exists()
                 assert any('CGI OK: /bin/sh' in l for l in lines)
                 assert not Path(f'/proc/{p.pid}/cwd/pending').read_bytes()
                 url='https://127.0.0.1:8787'
