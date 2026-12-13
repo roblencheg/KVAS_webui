@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory() as td:
     t=t.replace('server.username = "nobody"','').replace('chown "$uid"','true')
     t=t.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('bin=/opt/sbin/lighttpd','bin=/not-installed')
     t=t.replace('sleep 30','sleep 1').replace('sleep 5','sleep 0').replace('sleep 2','sleep 0')
+    # Simulate other-user directory permissions in an unprivileged test.
+    t=t.replace('    cd /\n    rm -rf', '    chmod 700 "$tmp/www" 2>/dev/null || :\n    cd /\n    rm -rf')
+    t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
     (d/'trial.sh').write_text(t)
     (d/'edit.sh').write_text(Path('scripts/edit.sh').read_text().replace('chown "$3"', 'true'))
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
@@ -78,6 +81,10 @@ cp "$fixtures/${1##*/}" "$3"
                     response=subprocess.check_output(client+['-w','%{http_code}','-H','Content-Type: text/plain','-H','Origin: '+source,'-H','X-Kvas-Token: '+key,'--data-binary','a'*64+'\n+example.org',url+'/plan.cgi']).decode()
                     assert response.endswith(str(code)),response
                     assert ('QUEUED' in response)==(code==200)
+                plan=Path(f'/proc/{p.pid}/cwd/pending').read_text()
+                assert plan=='a'*64+'\n+example.org\n'
+                # Restore the test owner rights before simulating root refresh.
+                Path(f"/proc/{p.pid}/cwd/www").chmod(0o700)
             (d/'snapshot.sh').write_text('echo "<html>read-only fresh</html>"')
             p.stdin.write('r\n')
             p.stdin.flush()
