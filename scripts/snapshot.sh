@@ -40,6 +40,43 @@ process(){
     elif pidof "$1" >/dev/null 2>&1; then printf 1
     else printf 0; fi
 }
+# Read selected fields only. Never source KVAS configuration or run its CLI.
+conf=/opt/etc/kvas.conf
+field(){
+    awk -F= -v k="$1" '$1==k{print $2;exit}' "$conf" 2>/dev/null || :
+}
+ent=$(field INFACE_ENT)
+cli=$(field INFACE_CLI)
+if [ -f /opt/etc/ndm/netfilter.d/100-proxy-redirect ]; then
+    cli=shadowsocks
+elif [ -n "$ent" ] && [ -r /opt/etc/inface_equals ]; then
+    mapped=$(awk -F'|' -v dev="$ent" '$2==dev {print $1;exit}' /opt/etc/inface_equals)
+    cli=${mapped:-$cli}
+fi
+case "$cli" in *[!A-Za-z0-9._-]*) cli=;; esac
+vpnstate=unknown
+description=
+if [ "$cli" = shadowsocks ]; then
+    description=Shadowsocks
+    if [ "$(process ss-redir)" = 1 ]; then vpnstate=process; fi
+elif [ -n "$cli" ] && command -v jq >/dev/null && command -v curl >/dev/null; then
+    summary=$(curl -q -fs --noproxy '*' --max-time 3 http://127.0.0.1:79/rci/show/interface 2>/dev/null |
+      jq -c --arg iface "$cli" 'first(.[] | select(.id==$iface) | {state,description})' 2>/dev/null || :)
+    vpnstate=$(printf '%s' "$summary" | jq -r '.state // empty' 2>/dev/null || :)
+    description=$(printf '%s' "$summary" | jq -r '.description // empty' 2>/dev/null | head -c 160)
+fi
+case "$vpnstate" in up|down|process) ;; *) vpnstate=unknown;; esac
+if [ -z "$description" ] && [ -n "$cli" ] && [ -r /opt/etc/inface_equals ]; then
+    description=$(awk -F'|' -v id="$cli" '$1==id {print substr($3,1,160);exit}' /opt/etc/inface_equals)
+fi
+vpntitle=$(printf '%s' "$description" | hex)
+ads=unknown
+if [ -r /opt/etc/dnsmasq.conf ]; then
+    ads=$(awk '{sub(/#.*/,"");gsub(/[[:space:]]/,"")}
+      $0=="addn-hosts=/opt/etc/adblock/ads.hosts.list"{found=1}
+      END {print found?"on":"off"}' /opt/etc/dnsmasq.conf)
+    if [ "$ads" = on ] && [ ! -r /opt/etc/adblock/ads.hosts.list ]; then ads=missing; fi
+fi
 cat <<'HTML'
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -50,14 +87,22 @@ cat <<'HTML'
 :root{--bg:#f4f6f4;--card:white;--ink:#19241f;--soft:#64716b;--line:#e3e8e5;--accent:#c0f678;--ok:#14784e;--mint:#e6f7ed;--nav:#13211e}
 .dark{--bg:#101715;--card:#1c2623;--ink:#eff6f1;--soft:#a1b3ac;--line:#32413b;--mint:#223f30;--ok:#91ecac;color-scheme:dark}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
-button,input{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-width:0}
-button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:550;transition:.15s}
+button,input,select,textarea,.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-width:0}
+button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:550;transition:.15s}
 button:hover,.btn:hover{filter:brightness(.94);box-shadow:0 0 0 2px #82998d30}
 svg{width:20px;height:20px;flex:none;vertical-align:middle}
+aside{position:fixed;inset:0 auto 0 0;width:234px;background:var(--nav);padding:31px 16px 22px;color:#adc0b9;display:flex;flex-direction:column;overflow:auto;z-index:3}
 .brand{display:flex;align-items:center;gap:10px;margin:0 12px 46px;color:white;font-size:24px;font-weight:750;letter-spacing:-1px}
 .brand svg{width:36px;height:36px}
 .brand small{font-size:11px;letter-spacing:0;color:var(--accent);margin-left:-3px}
+nav button,aside>button{background:none;border:none;color:inherit;width:100%;justify-content:start;padding:13px 15px;gap:10px;margin:2px 0;font-weight:500;font-size:14px}
+nav button:hover,aside>button:hover{background:#ffffff10}
+nav .active,.primary{background:var(--accent);color:#14251b;border-color:transparent;font-weight:600}
+nav .active:hover{background:var(--accent)}
+hr{border:0;border-top:1px solid #ffffff21;margin:19px 10px}
+footer{margin-top:auto;padding:25px 13px 0;font-size:12px;color:#98aba4}
 main{margin-left:234px;padding:32px clamp(22px,4vw,74px) 60px}
+article{max-width:1180px;margin:auto}
 header,.row,.between,.actions{display:flex;align-items:center;gap:12px}
 header,.between{justify-content:space-between}
 header{margin-bottom:26px}
@@ -65,7 +110,9 @@ h1,h2,h3,p{margin:0}
 h1{font-size:30px;letter-spacing:-1px}
 h2{font-size:20px;letter-spacing:-.5px}
 p,small,.muted{color:var(--soft);font-size:14px}
-.badge{border-radius:30px;display:inline-flex;gap:7px;align-items:center;font-size:12px;font-weight:600;padding:6px 11px;background:var(--mint);color:var(--ok)}
+.demo,.badge{border-radius:30px;display:inline-flex;gap:7px;align-items:center;font-size:12px;font-weight:600;padding:6px 11px;background:var(--mint);color:var(--ok)}
+.demo{background:#fceecf;color:#825710}
+.icon{padding:10px}
 .hero{isolation:isolate;position:relative;background:linear-gradient(110deg,#15392f,#15533e);border-radius:20px;padding:28px 32px;color:white;overflow:hidden}
 .hero>svg{position:absolute;inset:0 0 0 auto;width:68%;height:100%;z-index:-1}
 .hero .row{color:#c1e0d5;font-size:14px;gap:9px}
@@ -74,39 +121,76 @@ p,small,.muted{color:var(--soft);font-size:14px}
 .hero p{color:#c6dfd7}
 .hero button{margin-top:23px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}
+.grid button{padding:20px;display:block;text-align:left;border-radius:16px;font-weight:400}
 .grid strong{display:block;font-size:20px;letter-spacing:-.5px;margin:14px 0 3px}
+.tile{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;color:#25805a;background:#dff6e9}
+.grid button:nth-child(2) .tile{background:#e8eeff;color:#4264d0}
+.grid button:nth-child(3) .tile{background:#f1eaff;color:#8050cf}
 .panel{background:var(--card);border-radius:17px;border:1px solid var(--line);padding:22px 24px;margin-bottom:18px}
 .panel>h2{margin-bottom:10px}
 .line{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .line:last-child{border:none;padding-bottom:0}
 .line b{font-weight:550;min-width:0}
+.text{border:none;background:transparent;padding:7px;color:var(--soft)}
 .count{font-size:13px;color:var(--soft);background:var(--bg);border-radius:7px;padding:3px 8px}
+.mark{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;font-weight:bold;font-size:16px;background:#315d55;color:white}
+.actions{flex-wrap:wrap;margin:16px 0}
 input,textarea{width:100%}
 textarea{resize:vertical}
 label{display:block;margin:14px 0 6px}
-
+dialog{width:min(460px,94vw);border:none;border-radius:18px;background:var(--card);color:var(--ink);padding:25px}
+dialog::backdrop{background:#051c1766;backdrop-filter:blur(3px)}
+dialog p{margin:12px 0;overflow-wrap:anywhere}
+dialog .actions{justify-content:end;margin-bottom:0}
+.error{color:#d54838}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#222d27;color:white;padding:13px 22px;border-radius:12px;z-index:5;width:max-content;max-width:92%}
+#menu,#shade{display:none}
+@media(max-width:1040px){
+aside{display:none}aside.open{display:flex}aside.open+#shade{display:block;position:fixed;inset:0;background:#0006;z-index:2}main{margin:0}#menu{display:flex}}
 @media(max-width:720px){
 main{padding:16px 14px 35px}header{margin-bottom:16px}h1{font-size:21px}.row,.between,header{gap:8px}
-.grid{grid-template-columns:1fr;gap:8px;margin:12px 0}.grid strong{margin:0;font-size:16px}.panel{padding:16px 14px}h2{font-size:17px}.wide{display:none}.line{font-size:14px}.actions{gap:6px}.actions button{padding:9px}.line select{max-width:49%}}
-main{margin:auto;max-width:1200px}header{flex-wrap:wrap}.brand{color:inherit;margin:0}.brand small{color:var(--ok)}
-.grid section{margin:0}.grid strong{margin-top:6px}.line{gap:10px}.line small{flex:none}
-#summary{margin:14px 0}.hero p{max-width:68%}#more{margin-top:16px}input{margin:14px 0 0}
-@media(max-width:720px){.grid section{display:flex;align-items:center;justify-content:space-between}.hero p{max-width:100%}.grid strong{margin:0}.hero>svg{opacity:.18}.hero h2{font-size:23px}}
+.demo{font-size:11px;padding:5px 8px}.icon{padding:8px}.hero{padding:22px}.hero h2{font-size:25px}.hero>svg{opacity:.38;width:80%}
+.grid{grid-template-columns:1fr;gap:8px;margin:12px 0}.grid button{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 14px;gap:0 5px}.grid .between{display:contents}.grid .tile{grid-row:1/3;grid-column:2}.grid .between>svg{display:none}.grid strong{margin:0;font-size:16px}.panel{padding:16px 14px}h2{font-size:17px}.wide{display:none}.line{font-size:14px}.actions{gap:6px}.actions button{padding:9px}.line select{max-width:49%}}
+@media(max-width:420px){.demo{font-size:0;gap:0}.demo:after{content:"Демо";font-size:11px}}
+[hidden]{display:none!important}
+input{margin-top:14px}.hero h2,.line{overflow-wrap:anywhere}
+#details b{text-align:right}#details button,#more{margin-top:16px}
+#time{margin-top:6px;font-size:13px}
+@media(max-width:600px){#export{padding:8px;font-size:12px}.count{white-space:nowrap}#domains h2{font-size:15px}#domains>.between{flex-wrap:wrap}.hero>svg{opacity:.16}}
 </style>
 HTML
-printf '<div hidden id="snapshot" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
+printf '<div hidden id="snapshot" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
-<main><header><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI 0.1.0</small></div>
-<div class="row"><span class="badge">Только чтение</span><button id="theme">Тема</button></div></header>
-<section class="hero"><div class="row" id="version"></div><h2>Снимок Keenetic</h2><p id="time"></p><p id="mem"></p></section>
-<div class="grid"></div><p id="summary">Показаны процессы на момент снимка. Доступность VPN и DNS не проверялась.</p>
-<section class="panel"><div class="between"><h2>Список КВАС</h2><span class="count"></span></div>
+<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.0-preview<br>Только чтение</footer></aside>
+<div id="shade"></div>
+<main><article><header><div class="row"><button id="menu" aria-label="Меню"></button><h1>Обзор</h1></div><div class="row"><span class="badge">Снимок</span><button id="theme" aria-label="Сменить тему"></button></div></header>
+<div id="overview"><section class="hero"><div class="row" id="version"></div><h2 id="vpnName"></h2><p id="vpnStatus"></p><p id="time"></p><button class="primary" id="openList">Открыть список</button></section>
+<div class="grid"></div></div>
+<section class="panel" id="domains"><div class="between"><div class="row"><h2>Список КВАС</h2><span class="count"></span></div><button id="export">Экспорт TXT</button></div>
 <input type="search" placeholder="Найти домен, маску или IP" aria-label="Поиск">
 <div id="list"></div><button id="more" hidden>Показать ещё</button></section>
-<p>Чтобы обновить данные, создай новый снимок через SSH. Файл содержит адреса из hosts.list. Храни его локально.</p>
-</main><script>
+<section id="details" class="panel" hidden></section>
+<p>Данные на момент запуска. Для обновления запусти новый сеанс. Проверка прохождения трафика не выполнялась.</p>
+</article></main>
+<script>
 'use strict';
 const $=s=>document.querySelector(s);
+const icons={
+ home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+ vpn:'M4 7h16l-4-4M20 17H4l4 4',
+ shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6',
+ dns:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1',
+ pulse:'M2 12h5l3-9 4 18 3-9h5',
+ settings:'M4 7h9m4 0h3M4 17h3m4 0h9M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ moon:'M21 14A10 10 0 0 1 10 3 9.5 9.5 0 1 0 21 14',
+ plus:'M12 5v14M5 12h14',arrow:'M5 12h14m-6-6 6 6-6 6',close:'M5 5l14 14M19 5 5 19',
+ trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',menu:'M3 6h18M3 12h18M3 18h18',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1'
+};
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[k]+'"/></svg>';
+const pages=['Обзор','Домены','VPN','Блокировка рекламы','DNS','Диагностика','Настройки'];
+const keys=['home','globe','vpn','shield','dns','pulse','settings'];
 function waves(){
  let paths='';
  for(let i=0;i<38;i++){
@@ -116,8 +200,6 @@ function waves(){
  return '<svg viewBox="0 0 700 230" preserveAspectRatio="none" fill="none" stroke="url(#wave)" stroke-width="1.15"><defs><linearGradient id="wave"><stop stop-color="#aaf470" stop-opacity="0"/><stop offset=".6" stop-color="#b4fa83"/><stop offset="1" stop-color="#72dfaf"/></linearGradient></defs>'+paths+'</svg>';
 }
 $('.hero').insertAdjacentHTML('afterbegin',waves());
-document.body.classList.toggle('dark',matchMedia('(prefers-color-scheme:dark)').matches);
-$('#theme').onclick=()=>document.body.classList.toggle('dark');
 const el=$('#snapshot'), info=el.dataset;
 function decode(hex){
  const bytes=new Uint8Array(hex.length/2);
@@ -127,15 +209,71 @@ function decode(hex){
 $('#version').textContent='KVAS · '+(decode(info.version)||'версия неизвестна');
 $('#time').textContent=new Date(info.time).toLocaleString('ru-RU')+' · время браузера';
 const mem=info.memory.split('/').map(v=>Math.round(Number(v)/1024));
-$('#mem').textContent=mem.length===2?'Доступно '+mem[0]+' из '+mem[1]+' МиБ памяти':'Нет данных о памяти';
-['dnsmasq','dnscrypt-proxy','ss-redir'].forEach((name,i)=>{
- const card=document.createElement('section'),label=document.createElement('p'),state=document.createElement('strong');
- card.className='panel';label.textContent=name;
- state.textContent=({'1':'Запущен','0':'Не найден'})[info.services[i]]||'Неизвестно';
- card.append(label,state);$('.grid').append(card);
+function theme(dark){
+ document.body.classList.toggle('dark',dark);
+ $('#theme').innerHTML=icon(dark?'sun':'moon');
+}
+theme(matchMedia('(prefers-color-scheme:dark)').matches);
+$('#theme').onclick=()=>theme(!document.body.classList.contains('dark'));
+const vpn=decode(info.title)||info.iface||'Нет данных';
+const status=({up:'Подключено',down:'Отключено',process:'Процесс запущен'})[info.state]||'Статус неизвестен';
+const processState=i=>({'1':'Запущен','0':'Не найден'})[info.services[i]]||'Нет данных';
+const ad=({on:'Включена',off:'Выключена',missing:'Нет файла правил'})[info.ads]||'Нет данных';
+$('#vpnName').textContent=vpn;
+$('#vpnStatus').textContent=[info.iface,status].filter(Boolean).join(' · ');
+const ram=mem.length===2?mem[0]+' из '+mem[1]+' МиБ':'Нет данных';
+const details={
+ 2:[['Соединение',vpn],['Интерфейс',info.iface||'Нет данных'],['Состояние',status],...(info.iface==='shadowsocks'?[['ss-redir',processState(2)]]:[])],
+ 3:[['Список рекламы в dnsmasq',ad],['Процесс dnsmasq',processState(0)]],
+ 4:[['dnscrypt-proxy',processState(1)],['dnsmasq',processState(0)]],
+ 5:[['Доступно памяти',ram],['Версия',decode(info.version)||'Нет данных'],['Снимок',$('#time').textContent]],
+ 6:[['Режим','Только чтение']]
+};
+const items=[[2,'Интерфейс VPN',status],[4,'DNSCrypt Proxy',processState(1)],[3,'Блокировка рекламы',ad]];
+for(const [i,title,value] of items){
+ const button=document.createElement('button');
+ button.innerHTML='<span class="between"><span class="tile">'+icon(keys[i])+'</span>'+icon('arrow')+'</span><strong></strong><span class="muted"></span>';
+ button.querySelector('strong').textContent=value;
+ button.querySelector('.muted').textContent=title;
+ button.onclick=()=>go(i);
+ $('.grid').append(button);
+}
+function menu(open){$('aside').classList.toggle('open',open)}
+$('#menu').innerHTML=icon('menu');
+$('#menu').onclick=()=>menu(true);$('#shade').onclick=()=>menu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)});
+pages.forEach((name,i)=>{
+ const button=document.createElement('button');
+ button.innerHTML=icon(keys[i]);button.append(name);button.onclick=()=>go(i);
+ if(i===5)$('nav').append(document.createElement('hr'));
+ $('nav').append(button);
 });
+function go(i){
+ menu(false);
+ document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',i===j));
+ $('h1').textContent=pages[i];
+ $('#overview').hidden=i!==0; $('#domains').hidden=i>1;
+ const box=$('#details');box.hidden=i<2;box.replaceChildren();
+ for(const [key,value] of details[i]||[]){
+  const row=document.createElement('div'),label=document.createElement('span'),b=document.createElement('b');
+  row.className='line between';label.textContent=key;b.textContent=value;
+  row.append(label,b);box.append(row);
+ }
+ if(i===6){
+  const button=document.createElement('button');button.textContent='Сменить тему';
+  button.onclick=$('#theme').onclick;box.append(button);
+ }
+ scrollTo(0,0);
+}
+$('#openList').onclick=()=>{go(1);$('input').focus()};
+$('#export').onclick=()=>{
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([entries.join('\n')+'\n'],{type:'text/plain'}));
+ link.download='kvas-hosts.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+go(0);
 const entries=decode(el.textContent).split(/\r?\n/).map(s=>s.split('#')[0].trim()).filter(Boolean);
-el.remove();
+el.remove();$('#export').disabled=!entries.length;
 let matches,limit;
 function draw(){
  const list=$('#list');list.replaceChildren();
@@ -147,7 +285,7 @@ function draw(){
   row.append(name,kind);list.append(row);
  }
  if(!matches.length)list.textContent=entries.length?'Совпадений нет':'Список пуст';
- $('#more').style.display=matches.length>limit?'inline-flex':'none';
+ $('#more').hidden=matches.length<=limit;
 }
 function search(){
  const q=$('input').value.trim().toLowerCase();
