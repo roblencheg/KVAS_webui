@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as td:
     t=t.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('bin=/opt/sbin/lighttpd','bin=/not-installed')
     t=t.replace('sleep 30','sleep 1').replace('sleep 5','sleep 0').replace('sleep 2','sleep 0')
     (d/'trial.sh').write_text(t)
+    (d/'edit.sh').write_text(Path('scripts/edit.sh').read_text().replace('chown "$3"', 'true'))
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
     (d/'opkg').write_text('''#!/bin/sh
 case "$1" in
@@ -24,7 +25,7 @@ download) cp "$fixtures/$2.ipk" . ;;
 esac
 ''')
     (d/'opkg').chmod(0o700)
-    for m in ['lighttpd','auth','authn_file','openssl']:
+    for m in ['lighttpd','auth','authn_file','openssl','cgi']:
         base=m=='lighttpd'
         f='lighttpd' if base else f'mod_{m}.so'
         pkg='lighttpd' if base else f'lighttpd-mod-{m}'
@@ -51,7 +52,9 @@ cp "$fixtures/${1##*/}" "$3"
         result=subprocess.run(cmd, env=dict(os.environ,fixtures=td),capture_output=True,text=True)
         assert result.returncode and expected in result.stderr, result.stderr
     (d/'Packages.gz').write_bytes(gzip.compress(index.encode()))
-    for args in [cmd[:2],cmd]:
+    for args in [cmd[:2],cmd,cmd+['edit']]:
+        if args[-1]=='edit':
+            (d/'snapshot.sh').write_text('echo "read-only $KVAS_EDIT_TOKEN"')
         p=subprocess.Popen(args,env=dict(os.environ,fixtures=td),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         try:
             for line in p.stdout:
@@ -66,6 +69,15 @@ cp "$fixtures/${1##*/}" "$3"
             check(401,'-u','kvas:incorrect')
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
+            if args[-1]=='edit':
+                url='https://127.0.0.1:8787'
+                client=['curl','--noproxy','*','-ksS','-u','kvas:'+pw]
+                token=subprocess.check_output(client+[url+'/']).decode().split()[-1]
+                assert len(token)==48
+                for source,key,code in [('https://example.org',token,403),(url,'no',403),(url,token,200)]:
+                    response=subprocess.check_output(client+['-w','%{http_code}','-H','Content-Type: text/plain','-H','Origin: '+source,'-H','X-Kvas-Token: '+key,'--data-binary','a'*64+'\n+example.org',url+'/plan.cgi']).decode()
+                    assert response.endswith(str(code)),response
+                    assert ('QUEUED' in response)==(code==200)
             (d/'snapshot.sh').write_text('echo "<html>read-only fresh</html>"')
             p.stdin.write('r\n')
             p.stdin.flush()
