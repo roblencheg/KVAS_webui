@@ -10,15 +10,25 @@ fail(){ echo "$1" >&2; exit 1; }
 bytes=$(wc -c < "$file")
 [ "$bytes" -le 262144 ] || fail 'List exceeds 256 KiB'
 # Only hex data may cross the HTML boundary.
+# Some BusyBox builds provide od -b but reject -A and -t.
 hex(){
-    if command -v od >/dev/null; then
-        od -An -v -tx1 | tr -d '[:space:]'
-    elif command -v hexdump >/dev/null; then
-        hexdump -v -e '1/1 "%02x"'
-    else
-        fail 'od or hexdump required'
-    fi
+    case "$encoder" in
+        dump) hexdump -v -e '1/1 "%02x"' ;;
+        octal) od -b -v | awk '{
+            for(i=2;i<=NF;i++){
+                if ($i !~ /^[0-7][0-7][0-7]$/) exit 1
+                printf "%02x",64*substr($i,1,1)+8*substr($i,2,1)+substr($i,3,1)
+            }
+        }' ;;
+    esac
 }
+encoder=
+for candidate in dump octal; do
+    encoder=$candidate
+    if [ "$(printf '\000\012\101\377' | hex 2>/dev/null)" = 000a41ff ]; then break; fi
+    encoder=
+done
+[ -n "$encoder" ] || fail 'No compatible hexdump or od -b -v'
 data=$(head -c 262145 "$file" | hex) || fail "Cannot encode hosts.list"
 [ "${#data}" -eq "$((bytes * 2))" ] || fail 'List changed or unable to encode it. Retry.'
 memory=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if(t && a!="") printf "%d/%d",a,t}' /proc/meminfo)
