@@ -17,6 +17,11 @@ with tempfile.TemporaryDirectory() as td:
     # Simulate other-user directory permissions in an unprivileged test.
     t=t.replace('    cd /\n    rm -rf', '    chmod 700 "$tmp/www" 2>/dev/null || :\n    cd /\n    rm -rf')
     t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
+    # Use a non-executable mock interpreter and bypass only the shell's initial -x filter.
+    broken=d/'denied'
+    broken.write_text('exit 1')
+    t=t.replace('for shell in /opt/bin/sh /opt/bin/ash /bin/sh;',f'for shell in {broken} /bin/sh;')
+    t=t.replace('[ -x "$shell" ] || continue',':')
     (d/'trial.sh').write_text(t)
     (d/'edit.sh').write_text(Path('scripts/edit.sh').read_text().replace('chown "$3"', 'true'))
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
@@ -43,6 +48,7 @@ esac
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         index += f'Package: {archive.stem}\nFilename: {filename}\nSHA256sum: {digest}\n\n'
     (d/'curl').write_text("""#!/bin/sh
+if [ "$1" = -q ]; then exec /usr/bin/curl "$@"; fi
 while [ "$#" -gt 3 ]; do shift; done
 [ "$1" = "https://bin.entware.net/mipselsf-k3.4/${1##*/}" ] || exit 1
 cp "$fixtures/${1##*/}" "$3"
@@ -60,7 +66,9 @@ cp "$fixtures/${1##*/}" "$3"
             (d/'snapshot.sh').write_text('echo "read-only $KVAS_EDIT_TOKEN"')
         p=subprocess.Popen(args,env=dict(os.environ,fixtures=td),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         try:
+            lines=[]
             for line in p.stdout:
+                lines.append(line)
                 if line.startswith('Password: '): pw=line.split()[1]
                 if line.startswith('Open the URL'): break
             else: raise RuntimeError('trial did not start')
@@ -73,6 +81,9 @@ cp "$fixtures/${1##*/}" "$3"
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
             if args[-1]=='edit':
+                assert any('CGI failed:' in l or 'CGI test: ' + str(broken) in l for l in lines)
+                assert any('CGI OK: /bin/sh' in l for l in lines)
+                assert not Path(f'/proc/{p.pid}/cwd/pending').read_bytes()
                 url='https://127.0.0.1:8787'
                 client=['curl','--noproxy','*','-ksS','-u','kvas:'+pw]
                 token=subprocess.check_output(client+[url+'/']).decode().split()[-1]
