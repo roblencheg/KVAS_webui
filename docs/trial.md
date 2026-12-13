@@ -17,16 +17,31 @@ sh trial.sh 192.168.1.1 mipselsf-k3.4 edit local-tls
 
 ### Однократное доверие в Windows
 
-Установка корневого сертификата влияет на весь профиль Windows. Выполняйте только для своего роутера через проверенное SSH-соединение. Убедитесь, что SSH открывает оболочку Entware. При необходимости замените порт 222 и IP. Скопируйте 64 символа из строки CA SHA256 в SSH. Во втором окне PowerShell под своим обычным пользователем выполните блок и вставьте отпечаток по запросу. При несовпадении ключа SSH или отпечатка остановитесь. Не используйте отпечаток серверного сертификата из строки Fingerprint.
+Доверие корневому сертификату действует для всего профиля Windows. Используйте только свой роутер и проверенный SSH-сеанс. В выводе запуска найдите **CA SHA256** (64 символа без двоеточий). Строка `sha256 Fingerprint` относится к серверу и для импорта центра не подходит.
+
+Если в Windows нет ssh.exe, откройте второе подключение привычным SSH-клиентом или завершите панель пустой строкой и дождитесь приглашения оболочки. В Entware выведите только публичный сертификат.
+
+```sh
+cat /opt/etc/kvas-webui-tls/ca.pem
+```
+
+Запустите блок в обычном PowerShell. Введите CA SHA256 из SSH. При запросе выбора нажмите Enter для ручного копирования. Когда скрипт остановится на следующем приглашении, скопируйте весь сертификат от BEGIN CERTIFICATE до END CERTIFICATE включительно с дефисами. Вернитесь в PowerShell и нажмите Enter без вставки. Скрипт прочитает буфер обмена и проверит отпечаток до импорта. Если доступен ssh.exe, можно выбрать ssh и получить сертификат автоматически. Проверьте адрес и порт Entware перед запуском.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     $pin = (Read-Host 'CA SHA256').Trim()
-    if ($pin -notmatch '^[0-9a-f]{64}$') { throw 'Invalid SHA256' }
-    $data = ssh.exe -T -p 222 root@192.168.1.1 'openssl x509 -in /opt/etc/kvas-webui-tls/ca.pem -outform DER | openssl base64 -A'
-    if ($LASTEXITCODE -ne 0) { throw 'SSH failed' }
-    $bytes = [Convert]::FromBase64String(($data -join ''))
+    if ($pin -notmatch '^[0-9a-f]{64}$') { throw 'Expected CA SHA256, not server Fingerprint' }
+    if ((Read-Host 'Enter for clipboard, or type ssh') -eq 'ssh') {
+        $data = ssh.exe -T -p 222 root@192.168.1.1 'openssl x509 -in /opt/etc/kvas-webui-tls/ca.pem -outform DER | openssl base64 -A'
+        if ($LASTEXITCODE -ne 0) { throw 'SSH failed' }
+        $bytes = [Convert]::FromBase64String(($data -join ''))
+    } else {
+        [void](Read-Host 'Copy ca.pem now, then press Enter')
+        $pem = (Get-Clipboard -Raw).Trim()
+        if ($pem -cnotmatch '^-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----$') { throw 'Expected one PEM certificate' }
+        $bytes = [Convert]::FromBase64String($Matches[1])
+    }
     $sha = [Security.Cryptography.SHA256]::Create()
     $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')
     if ($actual -ne $pin) { throw 'CA fingerprint mismatch' }
