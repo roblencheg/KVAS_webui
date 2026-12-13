@@ -43,7 +43,7 @@ mkdir packages www
 extra=
 if [ "${3:-}" = edit ]; then
     [ -r "$here/edit.sh" ] || fail 'Missing edit.sh'
-    extra=lighttpd-mod-cgi
+    extra="lighttpd-mod-magnet liblua"
 fi
 feed=${2:-}
 case "$feed" in
@@ -67,7 +67,7 @@ get_https_package() {
             /^Package: / {p=$2; f=h=""}
             /^Filename: / {f=$2; sub(/^\.\//,"",f)}
             tolower($1)=="sha256sum:" {h=tolower($2)}
-            p ~ /^lighttpd(-mod-(auth|authn_file|openssl|cgi))?$/ && f && h {
+            p ~ /^(liblua|lighttpd(-mod-(auth|authn_file|openssl|magnet))?)$/ && f && h {
                 print p, f, h; p=""
             }' > "$tmp/records"
         rm -f "$tmp/index.gz"
@@ -164,22 +164,21 @@ CONF
 # Restrict clients to the same /24 even if a router forwards other subnets.
 printf '$HTTP["remoteip"] != "%s.0/24" { url.access-deny = ("") }\n' "${ip%.*}" >> trial.conf
 if [ -n "$extra" ]; then
-    printf '%s\n' 'server.modules += ("mod_cgi")' 'server.max-request-size = 24' >> trial.conf
-    cp trial.conf base.conf
+    cat >> trial.conf <<CONF
+server.modules += ("mod_magnet")
+server.max-request-size = 24
+\$HTTP["url"] == "/plan" {
+    magnet.attract-physical-path-to = ("$tmp/plan.lua")
+}
+CONF
 fi
 chmod 711 "$tmp"
 chown "$uid" users www/index.html cert.pem key.pem
 chmod 400 users www/index.html cert.pem key.pem
-# mod_cgi opens the script directory O_RDONLY before spawning /bin/sh.
-# Keep www root-owned and never writable by the web server.
-if [ -n "$extra" ]; then
-    chmod 755 www
-else
-    chmod 711 www
-fi
+chmod 711 www
 start_server(){
-    "$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
-    "$bin" -m "$mods" -D -f "$tmp/trial.conf" &
+    LD_LIBRARY_PATH="$tmp/packages/opt/lib:/opt/lib" "$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
+    LD_LIBRARY_PATH="$tmp/packages/opt/lib:/opt/lib" "$bin" -m "$mods" -D -f "$tmp/trial.conf" &
     pid=$!
     sleep 1
     kill -0 "$pid" 2>/dev/null || fail 'Start failed'
@@ -196,7 +195,7 @@ probe_access(){
     [ "$code" = 401 ] || fail 'Expected an authentication challenge'
     code=$(probe_http --header "@$tmp/probe.headers" "$url/") || fail 'Authenticated HTTPS check failed'
     echo "AUTH login: HTTP $code (expected 200)"
-    [ "$code" = 200 ] || fail 'Login failed before CGI. No plan submitted.'
+    [ "$code" = 200 ] || fail 'Login failed before PLAN. No plan submitted.'
     grep -Fq -f "$tmp/token" "$tmp/result" || fail 'Wrong session in authenticated response'
 }
 probe_plan(){
@@ -206,43 +205,24 @@ probe_plan(){
 +probe.invalid"
     : > pending
     code=$(probe_http --header "@$tmp/probe.headers" --header "Origin: $url" \
-        --header 'Content-Type: text/plain' --data-binary "$probe" "$url/plan.cgi") || code=000
-    echo "CGI POST: HTTP $code"
+        --header 'Content-Type: text/plain' --data-binary "$probe" "$url/plan") || code=000
+    echo "PLAN POST: HTTP $code"
     received=$(head -c 100 pending)
     : > pending
     [ "$code" = 200 ] && [ "$(cat result)" = QUEUED ] && [ "$received" = "$probe" ]
 }
 if [ -n "$extra" ]; then
-    command -v curl >/dev/null || fail 'curl required for the CGI self-test'
+    command -v curl >/dev/null || fail 'curl required for the PLAN self-test'
     # Keep the credentials out of curl's argument list and the document root.
     basic=$(printf 'kvas:%s' "$pass" | openssl base64 -A)
     [ "${#basic}" = 40 ] || fail 'Basic credential encoding failed'
     printf 'Authorization: Basic %s\nX-Kvas-Token: %s\n' "$basic" "$KVAS_EDIT_TOKEN" > probe.headers
     unset basic
-    ready=no
-    for shell in /opt/bin/sh /opt/bin/ash /bin/sh; do
-        [ -x "$shell" ] || continue
-        echo "CGI test: $shell"
-        cp base.conf trial.conf
-        printf 'cgi.assign = (".cgi" => "%s")\n' "$shell" >> trial.conf
-        start_server
-        probe_access
-        if probe_plan; then
-            echo "CGI OK: $shell (queue cleared)"
-            rm -f probe.headers result
-            ready=yes
-            break
-        fi
-        echo "CGI failed: $shell HTTP $code" >&2
-        kill "$pid" 2>/dev/null || :
-        wait "$pid" || :
-        pid=
-        case "$code" in 500|502|503) ;; *) break;; esac
-    done
-    if [ "$ready" != yes ]; then
-        ls -ld /opt/bin/sh /opt/bin/ash /opt/bin/busybox /bin/sh /bin/busybox 2>/dev/null || :
-        fail 'CGI self-test failed. KVAS was not changed.'
-    fi
+    start_server
+    probe_access
+    probe_plan || fail 'Plan self-test failed. KVAS was not changed.'
+    echo 'PLAN OK (queue cleared)'
+    rm -f probe.headers result
 else
     start_server
 fi
