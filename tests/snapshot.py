@@ -73,7 +73,7 @@ echo '[{"id":"Wireguard2","state":"up","description":"Demo","extra":"PRIVATE_TES
     html=subprocess.check_output(['sh'],input=script.encode(),env=dict(os.environ,KVAS_EDIT_TOKEN=token)).decode()
     plans=[]
     def endpoint(route):
-        if route.request.url.endswith('/plan.cgi'):
+        if route.request.url.endswith('/plan'):
             plans.append((route.request.headers.get('x-kvas-token'),route.request.post_data))
             route.fulfill(status=200,body='QUEUED')
         else:
