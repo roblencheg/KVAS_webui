@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>KVAS · Панель управления</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f4f6f4;--card:white;--ink:#19241f;--soft:#64716b;--line:#e3e8e5;--accent:#c0f678;--ok:#14784e;--mint:#e6f7ed;--nav:#13211e}
+.dark{--bg:#101715;--card:#1c2623;--ink:#eff6f1;--soft:#a1b3ac;--line:#32413b;--mint:#223f30;--ok:#91ecac;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+button,input,select,textarea,.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-width:0}
+button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:550;transition:.15s}
+button:hover,.btn:hover{filter:brightness(.94);box-shadow:0 0 0 2px #82998d30}
+svg{width:20px;height:20px;flex:none;vertical-align:middle}
+aside{position:fixed;inset:0 auto 0 0;width:234px;background:var(--nav);padding:31px 16px 22px;color:#adc0b9;display:flex;flex-direction:column;overflow:auto;z-index:3}
+.brand{display:flex;align-items:center;gap:10px;margin:0 12px 46px;color:white;font-size:24px;font-weight:750;letter-spacing:-1px}
+.brand svg{width:36px;height:36px}
+.brand small{font-size:11px;letter-spacing:0;color:var(--accent);margin-left:-3px}
+nav button,aside>button{background:none;border:none;color:inherit;width:100%;justify-content:start;padding:13px 15px;gap:14px;margin:2px 0;font-weight:500;font-size:15px}
+nav button:hover,aside>button:hover{background:#ffffff10}
+nav .active,.primary{background:var(--accent);color:#14251b;border-color:transparent;font-weight:600}
+nav .active:hover{background:var(--accent)}
+hr{border:0;border-top:1px solid #ffffff21;margin:19px 10px}
+footer{margin-top:auto;padding:25px 13px 0;font-size:12px;color:#98aba4}
+main{margin-left:234px;padding:32px clamp(22px,4vw,74px) 60px}
+article{max-width:1180px;margin:auto}
+header,.row,.between,.actions{display:flex;align-items:center;gap:12px}
+header,.between{justify-content:space-between}
+header{margin-bottom:26px}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;letter-spacing:-1px}
+h2{font-size:20px;letter-spacing:-.5px}
+p,small,.muted{color:var(--soft);font-size:14px}
+.demo,.badge{border-radius:30px;display:inline-flex;gap:7px;align-items:center;font-size:12px;font-weight:600;padding:6px 11px;background:var(--mint);color:var(--ok)}
+.demo{background:#fceecf;color:#825710}
+.icon{padding:10px}
+.hero{isolation:isolate;position:relative;background:linear-gradient(110deg,#15392f,#15533e);border-radius:20px;padding:28px 32px;color:white;overflow:hidden}
+.hero>svg{position:absolute;inset:0 0 0 auto;width:68%;height:100%;z-index:-1}
+.hero .row{color:#c1e0d5;font-size:14px;gap:9px}
+.dot{width:8px;height:8px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 5px #bafb7319;margin:0 5px}
+.hero h2{font-size:30px;margin:9px 0 4px;letter-spacing:-1px}
+.hero p{color:#c6dfd7}
+.hero button{margin-top:23px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}
+.grid button{padding:20px;display:block;text-align:left;border-radius:16px;font-weight:400}
+.grid strong{display:block;font-size:20px;letter-spacing:-.5px;margin:14px 0 3px}
+.tile{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;color:#25805a;background:#dff6e9}
+.grid button:nth-child(2) .tile{background:#e8eeff;color:#4264d0}
+.grid button:nth-child(3) .tile{background:#f1eaff;color:#8050cf}
+.panel{background:var(--card);border-radius:17px;border:1px solid var(--line);padding:22px 24px;margin-bottom:18px}
+.panel>h2{margin-bottom:10px}
+.line{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.line:last-child{border:none;padding-bottom:0}
+.line b{font-weight:550;min-width:0}
+.text{border:none;background:transparent;padding:7px;color:var(--soft)}
+.count{font-size:13px;color:var(--soft);background:var(--bg);border-radius:7px;padding:3px 8px}
+.mark{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;font-weight:bold;font-size:16px;background:#315d55;color:white}
+.actions{flex-wrap:wrap;margin:16px 0}
+input,textarea{width:100%}
+textarea{resize:vertical}
+label{display:block;margin:14px 0 6px}
+dialog{width:min(460px,94vw);border:none;border-radius:18px;background:var(--card);color:var(--ink);padding:25px}
+dialog::backdrop{background:#051c1766;backdrop-filter:blur(3px)}
+dialog p{margin:12px 0;overflow-wrap:anywhere}
+dialog .actions{justify-content:end;margin-bottom:0}
+.error{color:#d54838}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#222d27;color:white;padding:13px 22px;border-radius:12px;z-index:5;width:max-content;max-width:92%}
+#menu,#shade{display:none}
+@media(max-width:1040px){
+aside{display:none}aside.open{display:flex}aside.open+#shade{display:block;position:fixed;inset:0;background:#0006;z-index:2}main{margin:0}#menu{display:flex}}
+@media(max-width:720px){
+main{padding:16px 14px 35px}header{margin-bottom:16px}h1{font-size:21px}.row,.between,header{gap:8px}
+.demo{font-size:11px;padding:5px 8px}.icon{padding:8px}.hero{padding:22px}.hero h2{font-size:25px}.hero>svg{opacity:.38;width:80%}
+.grid{grid-template-columns:1fr;gap:8px;margin:12px 0}.grid button{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 14px;gap:0 5px}.grid .between{display:contents}.grid .tile{grid-row:1/3;grid-column:2}.grid .between>svg{display:none}.grid strong{margin:0;font-size:16px}.panel{padding:16px 14px}h2{font-size:17px}.wide{display:none}.line{font-size:14px}.actions{gap:6px}.actions button{padding:9px}.line select{max-width:49%}}
+@media(max-width:420px){.demo{font-size:0;gap:0}.demo:after{content:"Демо";font-size:11px}}
+</style>
+<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>KVAS 1.1.8 · WebUI 0.0.1<br>Тестовые данные</footer></aside>
+<div id="shade"></div><main><article><header></header><div id="view"></div></article></main>
+<dialog></dialog><div role="status" id="toast" hidden></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const icons={
+ home:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+ vpn:'M4 7h16l-4-4M20 17H4l4 4',
+ shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6',
+ dns:'M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1',
+ pulse:'M2 12h5l3-9 4 18 3-9h5',
+ settings:'M4 7h9m4 0h3M4 17h3m4 0h9M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ moon:'M21 14A10 10 0 0 1 10 3 9.5 9.5 0 1 0 21 14',
+ plus:'M12 5v14M5 12h14',arrow:'M5 12h14m-6-6 6 6-6 6',close:'M5 5l14 14M19 5 5 19',
+ trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',menu:'M3 6h18M3 12h18M3 18h18',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1'
+};
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[k]+'"/></svg>';
+const pages=['Обзор','Домены','VPN','Блокировка рекламы','DNS','Диагностика','Настройки'];
+const keys=['home','globe','vpn','shield','dns','pulse','settings'];
+const initial=['youtube.com','github.com','openai.com','instagram.com','discord.com','spotify.com','netflix.com','medium.com','reddit.com','pinterest.com','soundcloud.com','vimeo.com'];
+let hosts=[...initial],page=0,vpn='Shadowsocks',dns='DNSCrypt Proxy',ads=true,timer,limit=40;
+const view=$('#view'),modal=$('dialog');
+const theme=matchMedia('(prefers-color-scheme:dark)');
+let mode='Системная';
+function setTheme(){document.body.classList.toggle('dark',mode==='Системная'?theme.matches:mode==='Тёмная')}
+theme.onchange=()=>{setTheme();header()};
+function toast(message){
+ const el=$('#toast');el.textContent=message;el.hidden=false;
+ clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3200);
+}
+function waves(){
+ let paths='';
+ for(let i=0;i<38;i++){
+ const y=104+i*4;
+ paths+='<path d="M0 '+y+' C150 '+(y+120)+' 240 '+(y-171+i*3)+' 408 '+(y-54+i*2)+' S594 '+(y-105)+' 750 '+(y-145)+'" opacity="'+(.82-i*.016)+'"/>';
+ }
+ return '<svg viewBox="0 0 700 230" preserveAspectRatio="none" fill="none" stroke="url(#wave)" stroke-width="1.15"><defs><linearGradient id="wave"><stop stop-color="#aaf470" stop-opacity="0"/><stop offset=".6" stop-color="#b4fa83"/><stop offset="1" stop-color="#72dfaf"/></linearGradient></defs>'+paths+'</svg>';
+}
+function header(){
+ $('header').innerHTML='<div class="row"><button class="icon" id="menu" aria-label="Меню" onclick="menu()">'+icon('menu')+'</button><h1>'+pages[page]+'</h1></div><div class="row"><span class="demo">Демо-режим</span><button class="icon" aria-label="Сменить тему" onclick="toggleTheme()">'+icon(document.body.classList.contains('dark')?'sun':'moon')+'</button></div>';
+}
+function toggleTheme(){mode=document.body.classList.contains('dark')?'Светлая':'Тёмная';setTheme();header();if(page===6)render()}
+function menu(){$('aside').classList.toggle('open')}
+$('#shade').onclick=menu;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('aside').classList.remove('open')});
+function go(i){page=i;limit=40;$('aside').classList.remove('open');render();scrollTo(0,0)}
+function card(i,title,value){
+ return '<button onclick="go('+i+')"><span class="between"><span class="tile">'+icon(keys[i])+'</span>'+icon('arrow')+'</span><strong>'+value+'</strong><span class="muted">'+title+'</span></button>';
+}
+const addButton='<button class="primary" onclick="add()">'+icon('plus')+'Добавить домен</button>';
+function dashboard(){
+ return '<section class="hero">'+waves()+'<div class="row"><span class="dot"></span>Keenetic · KVAS 1.1.8</div><h2>КВАС работает</h2><p>Выборочная маршрутизация через '+vpn+'</p>'+addButton+'</section><div class="grid">'+card(2,'Подключение VPN',vpn)+card(4,'DNS-сервис',dns)+card(3,'Блокировка рекламы',ads?'Включена':'Выключена')+'</div><section class="panel"><div class="between"><div class="row"><h2>Последние домены</h2><span class="count" title="Всего доменов">'+hosts.length+'</span></div><button class="text" onclick="go(1)">Все'+icon('arrow')+'</button></div><div id="list"></div></section>';
+}
+function domains(){
+ return '<section class="panel"><div class="between"><h2>Через VPN <span class="count">'+hosts.length+'</span></h2>'+addButton+'</div><div class="actions"><input id="search" type="search" placeholder="Поиск по доменам" aria-label="Поиск" oninput="limit=40;list()"><button onclick="add(true)">Импорт списка</button><button onclick="download()" '+(hosts.length?'':'disabled')+'>Экспорт TXT</button></div><div id="list"></div></section>';
+}
+function list(){
+ const q=$('#search')?.value.trim().toLowerCase()||'';
+ const matches=hosts.filter(h=>h.includes(q));
+ const colors=['#4358ad','#1e282d','#128568','#a64478','#565aa8','#198668'];
+ $('#list').innerHTML=matches.slice(0,page?limit:5).map(h=>{
+ const mark=h==='youtube.com'?'<span class="mark" style="background:#ff3030">▶</span>':'<span class="mark" style="background:'+colors[h.charCodeAt(0)%6]+'">'+h[0].toUpperCase()+'</span>';
+ return '<div class="between line"><div class="row">'+mark+'<b>'+h+'</b></div><div class="row"><span class="muted wide">'+vpn+'</span><button class="text" aria-label="Удалить '+h+'" onclick="removeHost(\''+h+'\')">'+icon('trash')+'</button></div></div>';
+ }).join('')||'<p class="line">'+(q?'Совпадений нет':'Список пуст')+'</p>';
+ if(page&&matches.length>limit)$('#list').insertAdjacentHTML('beforeend','<button onclick="limit+=40;list()">Показать ещё</button>');
+}
+function promptBox(title,body,action,submit){
+ modal.innerHTML='<form><div class="between"><h2>'+title+'</h2><button type="button" class="text" aria-label="Закрыть" onclick="modal.close()">'+icon('close')+'</button></div>'+body+'<p class="error" role="alert"></p><div class="actions"><button type="button" onclick="modal.close()">Отмена</button><button class="primary">'+action+'</button></div></form>';
+ $('form').onsubmit=e=>{e.preventDefault();const error=submit();if(error){$('.error').textContent=error;return}modal.close();render()};
+ modal.showModal();modal.querySelector('input,textarea')?.focus();
+}
+function normalize(raw){
+ const value=raw.trim();
+ if(!value||/[\s\\@]/.test(value))throw Error();
+ const url=new URL(/^https?:\/\//i.test(value)?value:'https://'+value);
+ const h=url.hostname.toLowerCase().replace(/\.$/,'');
+ if(!h.includes('.')||h.length>253||/^([0-9.]+)$/.test(h)||!h.split('.').every(label=>/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))throw Error();
+ return h;
+}
+function add(many=false){
+ promptBox(many?'Импорт списка':'Добавить домен',many?'<label for="raw">По одному адресу в строке, до 1 000 строк</label><textarea id="raw" rows="6" maxlength="100000"></textarea>':'<label for="raw">Домен или ссылка</label><input id="raw" placeholder="example.org" maxlength="2048" required><div id="choice"></div>','Добавить',()=>{
+ let names;
+ try{names=$('#raw').value.split(/\n/).filter(s=>s.trim());if(!names.length||names.length>1000)throw Error();names=names.map(normalize)}catch{return 'Проверь адреса. Нужны домены или ссылки HTTP(S).'}
+ if($('#base')?.checked)names[0]=names[0].slice(4);
+ const unique=[...new Set(names)].filter(h=>!hosts.includes(h));
+ if(!unique.length)return 'Эти домены уже есть в списке.';
+ hosts=unique.concat(hosts);toast('Добавлено в демо: '+unique.length);
+ });
+ if(!many)$('#raw').oninput=()=>{
+ const c=$('#choice');c.replaceChildren();
+ try{const h=normalize($('#raw').value);c.textContent='Домен: '+h;
+ if(h.startsWith('www.')&&h.split('.').length>2)c.insertAdjacentHTML('beforeend','<label><input type="checkbox" style="width:auto" id="base"> Использовать '+h.slice(4)+'</label>')}catch{}
+ };
+}
+function removeHost(h){promptBox('Удалить домен?','<p>'+h+' исчезнет из демонстрационного списка.</p>','Удалить',()=>{hosts=hosts.filter(v=>v!==h);toast('Домен удалён из демо')})}
+function download(){
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([hosts.join('\n')+'\n'],{type:'text/plain'}));link.download='kvas-demo.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+function row(label,value){return '<div class="between line"><span>'+label+'</span><b>'+value+'</b></div>'}
+function select(label,items,selected,handler){
+ return '<label class="between line">'+label+'<select onchange="'+handler+';render()">'+items.map(i=>'<option '+(i===selected?'selected':'')+'>'+i+'</option>').join('')+'</select></label>';
+}
+function detail(){
+ let content='';
+ switch(page){
+ case 2:content=select('Интерфейс',['Shadowsocks','WireGuard','AmneziaWG'],vpn,'vpn=this.value')+row('Статус','Подключено')+row('Доменов через VPN',hosts.length)+'<div class="actions"><button onclick="go(1)">Управление доменами</button></div>';break;
+ case 3:content=row('Фильтрация','<button onclick="ads=!ads;render()">'+(ads?'Отключить':'Включить')+'</button>')+row('Состояние',ads?'Включена':'Выключена')+row('Активных источников',ads?'7 из 7':'0 из 7')+row('Правил блокировки',ads?'125 000':'0');break;
+ case 4:content=select('DNS-сервис',['DNSCrypt Proxy','Dnsmasq','AdGuard Home'],dns,'dns=this.value')+row('Статус','Работает');break;
+ case 5:content='<p>Проверка только по демонстрационному списку. Сетевых запросов нет.</p><form class="actions" id="check"><input required placeholder="example.org" aria-label="Проверяемый домен"><button class="primary">Проверить</button></form><output></output>';break;
+ case 6:content=select('Тема',['Системная','Светлая','Тёмная'],mode,'mode=this.value;setTheme()')+row('Версия WebUI','0.0.1')+'<div class="actions"><button onclick="resetDemo()">Сбросить демо</button></div>';break;
+ }
+ return '<section class="panel"><h2>'+['','','Маршрутизация','Фильтр рекламы','Разрешение имён','Проверка домена','Интерфейс'][page]+'</h2>'+content+'</section><p>Демо-режим. Изменения действуют до перезагрузки страницы. Связи с роутером нет.</p>';
+}
+function resetDemo(){promptBox('Сбросить демо?','<p>Вернутся исходные домены и настройки.</p>','Сбросить',()=>{hosts=[...initial];ads=true;vpn='Shadowsocks';dns='DNSCrypt Proxy';mode='Системная';setTheme()})}
+function render(){
+ $('nav').innerHTML=pages.map((name,i)=>(i===5?'<hr>':'')+'<button class="'+(page===i?'active':'')+'" onclick="go('+i+')">'+icon(keys[i])+name+'</button>').join('');
+ header();view.innerHTML=page===0?dashboard():page===1?domains():detail();
+ if(page<2)list();
+ if(page===5)$('#check').onsubmit=e=>{e.preventDefault();try{const h=normalize($('#check input').value);$('output').textContent=h+(hosts.includes(h)?' есть в списке · '+vpn:' — точного совпадения нет')}catch{$('output').textContent='Проверь адрес'}};
+}
+setTheme();render();
+</script></html>
