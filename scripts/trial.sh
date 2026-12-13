@@ -1,0 +1,131 @@
+#!/bin/sh
+# Temporary, read-only HTTPS viewer. Run in an interactive Entware shell.
+set -eu
+umask 077
+PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+export PATH
+export LC_ALL=C
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+ip=${1:-127.0.0.1}
+case "$ip" in
+    127.0.0.1|192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+    *) fail 'Expected a private LAN IPv4 address' ;;
+esac
+case "$ip" in *[!0-9.]*) fail 'Invalid IPv4';; esac
+printf '%s\n' "$ip" | awk -F. 'NF!=4{exit 1}{for(i=1;i<=4;i++) if($i=="" || $i>255 || $i~/^0[0-9]/)exit 1}' || fail 'Invalid IPv4'
+here=$(cd "$(dirname "$0")" && pwd)
+[ -r "$here/snapshot.sh" ] || fail 'Place snapshot.sh beside trial.sh'
+for tool in openssl awk tar sha256sum mktemp; do
+    command -v "$tool" >/dev/null || fail "Missing $tool"
+done
+[ "$(id -u)" = 0 ] || fail 'Use the Entware root shell'
+uid=$(id -u nobody) || fail 'No nobody account'
+[ "$uid" -gt 0 ] || fail 'Unsafe nobody account'
+tmp=$(mktemp -d /tmp/kvas-ui.XXXXXX) || exit 1
+pid=
+cleanup() {
+    trap - EXIT INT TERM HUP
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || :
+        wait "$pid" 2>/dev/null || :
+    fi
+    cd /
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+cd "$tmp"
+mkdir packages www
+get_package() {
+    pkg=$1
+    mkdir "$tmp/packages/$pkg"
+    cd "$tmp/packages/$pkg"
+    opkg info "$pkg" > meta
+    if ! grep -iq "^SHA256sum:" meta; then
+        for index in /opt/var/opkg-lists/* /opt/var/lib/opkg/lists/*; do
+            [ -f "$index" ] || continue
+            awk -v p="$pkg" '/^Package: / {matchpkg=($2==p)} matchpkg && tolower($1)=="sha256sum:" {print}' "$index" >> meta
+        done
+    fi
+    opkg download "$pkg" || fail "Cannot download $pkg"
+    set -- ./*.ipk
+    [ "$#" = 1 ] && [ -f "$1" ] || fail "Missing archive for $pkg"
+    hash=$(sha256sum "$1" | awk '{print $1}')
+    [ -n "$hash" ] && [ "${#hash}" = 64 ] || fail "Cannot hash $pkg"
+    awk -v h="$hash" 'tolower($1)=="sha256sum:" && $2==h {ok=1} END{exit !ok}' meta ||
+        fail "SHA256 missing or mismatched for $pkg. Check opkg lists."
+    if tar -tzf "$1" > files 2>/dev/null; then
+        member=$(awk '/^(\.\/)?data\.tar\.gz$/{print;exit}' files)
+        [ -n "$member" ] || fail 'Unsupported IPK data archive'
+        tar -xOzf "$1" "$member" > data.gz
+    else
+        ar p "$1" data.tar.gz > data.gz || fail 'Unsupported IPK or missing ar'
+    fi
+    tar -xzf data.gz -C "$tmp/packages"
+    rm -f "$1" data.gz meta files
+    cd "$tmp"
+}
+bin=/opt/sbin/lighttpd
+mods=/opt/lib/lighttpd
+if [ ! -x "$bin" ] || [ ! -f "$mods/mod_auth.so" ] || [ ! -f "$mods/mod_authn_file.so" ] || [ ! -f "$mods/mod_openssl.so" ]; then
+    for pkg in lighttpd lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-openssl; do
+        get_package "$pkg"
+    done
+    bin="$tmp/packages/opt/sbin/lighttpd"
+    mods="$tmp/packages/opt/lib/lighttpd"
+fi
+"$bin" -v || fail 'Check package dependencies or /tmp execution permissions'
+sh "$here/snapshot.sh" > www/index.html
+pass=$(openssl rand -hex 12)
+[ "${#pass}" = 24 ] || fail 'Cannot generate password'
+hash=$(printf '%s\n' "$pass" | openssl passwd -apr1 -stdin)
+printf 'kvas:%s\n' "$hash" > users
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+    -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -keyout key.pem -out cert.pem
+cat > trial.conf <<CONF
+server.modules = ("mod_access", "mod_openssl", "mod_auth", "mod_authn_file")
+server.bind = "$ip"
+server.port = 8787
+server.username = "nobody"
+server.document-root = "$tmp/www"
+server.max-connections = 8
+server.max-keep-alive-idle = 3
+server.follow-symlink = "disable"
+index-file.names = ("index.html")
+mimetype.assign = (".html" => "text/html; charset=utf-8")
+ssl.engine = "enable"
+ssl.pemfile = "$tmp/cert.pem"
+ssl.privkey = "$tmp/key.pem"
+auth.backend = "htpasswd"
+auth.backend.htpasswd.userfile = "$tmp/users"
+auth.require = ("/" => ("method" => "basic", "realm" => "KVAS", "require" => "user=kvas"))
+CONF
+# Restrict clients to the same /24 even if a router forwards other subnets.
+printf '$HTTP["remoteip"] != "%s.0/24" { url.access-deny = ("") }\n' "${ip%.*}" >> trial.conf
+chmod 711 "$tmp"
+chown "$uid" users www/index.html cert.pem key.pem
+chmod 400 users www/index.html cert.pem key.pem
+chmod 711 www
+"$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
+"$bin" -m "$mods" -D -f "$tmp/trial.conf" &
+pid=$!
+sleep 1
+kill -0 "$pid" 2>/dev/null || fail 'Start failed'
+awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || fail 'Privileges not dropped'
+printf 'URL: https://%s:8787/\nUser: kvas\nPassword: %s\n' "$ip" "$pass"
+openssl x509 -in cert.pem -noout -fingerprint -sha256
+unset pass hash
+measure(){
+    awk '/^(VmRSS|VmHWM):/{print}' "/proc/$pid/status"
+    if [ -r "/proc/$pid/smaps" ]; then
+        awk '/^Pss:/{n++;p+=$2} END{if(n) print "PSS:",p,"KiB"}' "/proc/$pid/smaps"
+    fi
+    awk '{print "CPU ticks (user + system):", $14+$15}' "/proc/$pid/stat"
+}
+measure
+echo 'Open the URL, verify the fingerprint, log in, then press Enter here to measure and stop.'
+read -r answer || exit 0
+measure
+sleep 10
+measure
+echo 'Stopping trial.'
