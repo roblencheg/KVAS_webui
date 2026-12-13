@@ -15,7 +15,7 @@ aside{position:fixed;inset:0 auto 0 0;width:234px;background:var(--nav);padding:
 .brand{display:flex;align-items:center;gap:10px;margin:0 12px 46px;color:white;font-size:24px;font-weight:750;letter-spacing:-1px}
 .brand svg{width:36px;height:36px}
 .brand small{font-size:11px;letter-spacing:0;color:var(--accent);margin-left:-3px}
-nav button,aside>button{background:none;border:none;color:inherit;width:100%;justify-content:start;padding:13px 15px;gap:14px;margin:2px 0;font-weight:500;font-size:15px}
+nav button,aside>button{background:none;border:none;color:inherit;width:100%;justify-content:start;padding:13px 15px;gap:10px;margin:2px 0;font-weight:500;font-size:14px}
 nav button:hover,aside>button:hover{background:#ffffff10}
 nav .active,.primary{background:var(--accent);color:#14251b;border-color:transparent;font-weight:600}
 nav .active:hover{background:var(--accent)}
@@ -130,17 +130,17 @@ function dashboard(){
  return '<section class="hero">'+waves()+'<div class="row"><span class="dot"></span>Keenetic · KVAS 1.1.8</div><h2>КВАС работает</h2><p>Выборочная маршрутизация через '+vpn+'</p>'+addButton+'</section><div class="grid">'+card(2,'Подключение VPN',vpn)+card(4,'DNS-сервис',dns)+card(3,'Блокировка рекламы',ads?'Включена':'Выключена')+'</div><section class="panel"><div class="between"><div class="row"><h2>Последние домены</h2><span class="count" title="Всего доменов">'+hosts.length+'</span></div><button class="text" onclick="go(1)">Все'+icon('arrow')+'</button></div><div id="list"></div></section>';
 }
 function domains(){
- return '<section class="panel"><div class="between"><h2>Через VPN <span class="count">'+hosts.length+'</span></h2>'+addButton+'</div><div class="actions"><input id="search" type="search" placeholder="Поиск по доменам" aria-label="Поиск" oninput="limit=40;list()"><button onclick="add(true)">Импорт списка</button><button onclick="download()" '+(hosts.length?'':'disabled')+'>Экспорт TXT</button></div><div id="list"></div></section>';
+ return '<section class="panel"><div class="between"><h2>Через VPN <span class="count">'+hosts.length+'</span></h2>'+addButton+'</div><div class="actions"><input id="search" type="search" placeholder="Поиск по доменам" aria-label="Поиск" oninput="limit=40;renderList()"><button onclick="add(true)">Импорт списка</button><button onclick="download()" '+(hosts.length?'':'disabled')+'>Экспорт TXT</button></div><div id="list"></div></section>';
 }
-function list(){
+function renderList(){
  const q=$('#search')?.value.trim().toLowerCase()||'';
  const matches=hosts.filter(h=>h.includes(q));
  const colors=['#4358ad','#1e282d','#128568','#a64478','#565aa8','#198668'];
  $('#list').innerHTML=matches.slice(0,page?limit:5).map(h=>{
- const mark=h==='youtube.com'?'<span class="mark" style="background:#ff3030">▶</span>':'<span class="mark" style="background:'+colors[h.charCodeAt(0)%6]+'">'+h[0].toUpperCase()+'</span>';
+ const mark=h==='youtube.com'?'<span class="mark" style="background:#ff3030">▶&#xFE0E;</span>':'<span class="mark" style="background:'+colors[h.charCodeAt(0)%6]+'">'+h[0].toUpperCase()+'</span>';
  return '<div class="between line"><div class="row">'+mark+'<b>'+h+'</b></div><div class="row"><span class="muted wide">'+vpn+'</span><button class="text" aria-label="Удалить '+h+'" onclick="removeHost(\''+h+'\')">'+icon('trash')+'</button></div></div>';
  }).join('')||'<p class="line">'+(q?'Совпадений нет':'Список пуст')+'</p>';
- if(page&&matches.length>limit)$('#list').insertAdjacentHTML('beforeend','<button onclick="limit+=40;list()">Показать ещё</button>');
+ if(page&&matches.length>limit)$('#list').insertAdjacentHTML('beforeend','<button onclick="limit+=40;renderList()">Показать ещё</button>');
 }
 function promptBox(title,body,action,submit){
  modal.innerHTML='<form><div class="between"><h2>'+title+'</h2><button type="button" class="text" aria-label="Закрыть" onclick="modal.close()">'+icon('close')+'</button></div>'+body+'<p class="error" role="alert"></p><div class="actions"><button type="button" onclick="modal.close()">Отмена</button><button class="primary">'+action+'</button></div></form>';
@@ -193,7 +193,7 @@ function resetDemo(){promptBox('Сбросить демо?','<p>Вернутся
 function render(){
  $('nav').innerHTML=pages.map((name,i)=>(i===5?'<hr>':'')+'<button class="'+(page===i?'active':'')+'" onclick="go('+i+')">'+icon(keys[i])+name+'</button>').join('');
  header();view.innerHTML=page===0?dashboard():page===1?domains():detail();
- if(page<2)list();
+ if(page<2)renderList();
  if(page===5)$('#check').onsubmit=e=>{e.preventDefault();try{const h=normalize($('#check input').value);$('output').textContent=h+(hosts.includes(h)?' есть в списке · '+vpn:' — точного совпадения нет')}catch{$('output').textContent='Проверь адрес'}};
 }
 setTheme();render();
