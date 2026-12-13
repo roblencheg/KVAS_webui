@@ -1,5 +1,5 @@
 #!/bin/sh
-# Temporary, read-only HTTPS viewer. Run in an interactive Entware shell.
+# Temporary HTTPS viewer with optional SSH-confirmed edits. Run in an interactive Entware shell.
 set -eu
 umask 077
 PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
@@ -40,6 +40,11 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 cd "$tmp"
 mkdir packages www
+extra=
+if [ "${3:-}" = edit ]; then
+    [ -r "$here/edit.sh" ] || fail 'Missing edit.sh'
+    extra=lighttpd-mod-cgi
+fi
 feed=${2:-}
 case "$feed" in
     "") ;;
@@ -62,7 +67,7 @@ get_https_package() {
             /^Package: / {p=$2; f=h=""}
             /^Filename: / {f=$2; sub(/^\.\//,"",f)}
             tolower($1)=="sha256sum:" {h=tolower($2)}
-            p ~ /^lighttpd(-mod-(auth|authn_file|openssl))?$/ && f && h {
+            p ~ /^lighttpd(-mod-(auth|authn_file|openssl|cgi))?$/ && f && h {
                 print p, f, h; p=""
             }' > "$tmp/records"
         rm -f "$tmp/index.gz"
@@ -117,14 +122,19 @@ get_package() {
 }
 bin=/opt/sbin/lighttpd
 mods=/opt/lib/lighttpd
-if [ ! -x "$bin" ] || [ ! -f "$mods/mod_auth.so" ] || [ ! -f "$mods/mod_authn_file.so" ] || [ ! -f "$mods/mod_openssl.so" ]; then
-    for pkg in lighttpd lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-openssl; do
+if [ -n "$extra" ] || [ ! -x "$bin" ] || [ ! -f "$mods/mod_auth.so" ] || [ ! -f "$mods/mod_authn_file.so" ] || [ ! -f "$mods/mod_openssl.so" ]; then
+    for pkg in lighttpd lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-openssl $extra; do
         get_package "$pkg"
     done
     bin="$tmp/packages/opt/sbin/lighttpd"
     mods="$tmp/packages/opt/lib/lighttpd"
 fi
 "$bin" -v || fail 'Check package dependencies or /tmp execution permissions'
+if [ -n "$extra" ]; then
+    sh "$here/edit.sh" setup "$ip" "$uid"
+    KVAS_EDIT_TOKEN=$(cat token)
+    export KVAS_EDIT_TOKEN
+fi
 sh "$here/snapshot.sh" > www/index.html
 pass=$(openssl rand -hex 12)
 [ "${#pass}" = 24 ] || fail 'Cannot generate password'
@@ -153,6 +163,9 @@ auth.require = ("/" => ("method" => "basic", "realm" => "KVAS", "require" => "us
 CONF
 # Restrict clients to the same /24 even if a router forwards other subnets.
 printf '$HTTP["remoteip"] != "%s.0/24" { url.access-deny = ("") }\n' "${ip%.*}" >> trial.conf
+if [ -n "$extra" ]; then
+    printf '%s\n' 'server.modules += ("mod_cgi")' 'cgi.assign = (".cgi" => "/bin/sh")' 'server.max-request-size = 24' >> trial.conf
+fi
 chmod 711 "$tmp"
 chown "$uid" users www/index.html cert.pem key.pem
 chmod 400 users www/index.html cert.pem key.pem
@@ -189,7 +202,11 @@ ticks(){
 }
 echo 'Open the URL, verify the fingerprint, log in, close the tab and press Enter.'
 echo 'Type r and Enter to rebuild the snapshot, or just Enter to measure and stop.'
+if [ -n "$extra" ]; then echo 'p: review pending edits. Only APPLY writes changes.'; fi
 while IFS= read -r answer; do
+    if [ "$answer" = p ] && [ -n "$extra" ]; then
+        if sh "$here/edit.sh" review; then answer=r; else continue; fi
+    fi
     case "$answer" in
         '') break ;;
         r|R)
