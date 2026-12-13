@@ -169,7 +169,13 @@ fi
 chmod 711 "$tmp"
 chown "$uid" users www/index.html cert.pem key.pem
 chmod 400 users www/index.html cert.pem key.pem
-chmod 711 www
+# mod_cgi opens the script directory O_RDONLY before spawning /bin/sh.
+# Keep www root-owned and never writable by the web server.
+if [ -n "$extra" ]; then
+    chmod 755 www
+else
+    chmod 711 www
+fi
 "$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
 "$bin" -m "$mods" -D -f "$tmp/trial.conf" &
 pid=$!
