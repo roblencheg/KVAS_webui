@@ -21,6 +21,10 @@ done
 [ "$(id -u)" = 0 ] || fail 'Use the Entware root shell'
 uid=$(id -u nobody) || fail 'No nobody account'
 [ "$uid" -gt 0 ] || fail 'Unsafe nobody account'
+available(){
+    awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo
+}
+before=$(available)
 tmp=$(mktemp -d /tmp/kvas-ui.XXXXXX) || exit 1
 pid=
 cleanup() {
@@ -161,17 +165,49 @@ awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || fail 
 printf 'URL: https://%s:8787/\nUser: kvas\nPassword: %s\n' "$ip" "$pass"
 openssl x509 -in cert.pem -noout -fingerprint -sha256
 unset pass hash
-measure(){
-    awk '/^(VmRSS|VmHWM):/{print}' "/proc/$pid/status"
-    if [ -r "/proc/$pid/smaps" ]; then
-        awk '/^Pss:/{n++;p+=$2} END{if(n) print "PSS:",p,"KiB"}' "/proc/$pid/smaps"
+memory(){
+    awk '/^(VmRSS|VmHWM|RssAnon|RssFile|RssShmem):/{print}' "/proc/$pid/status"
+    for name in smaps_rollup smaps; do
+        [ -r "/proc/$pid/$name" ] || continue
+        if awk '/^Pss:/ {p+=$2;n++}
+            /^Private_(Clean|Dirty):/ {u+=$2;m++}
+            END {if(!n)exit 1; print "PSS_KiB:",p; if(m)print "Private_KiB:",u}' "/proc/$pid/$name" 2>/dev/null; then
+            return 0
+        fi
+    done
+    echo 'PSS_KiB: unavailable'
+    if [ -r "/proc/$pid/statm" ]; then
+        awk '$2>0 {print "Resident_pages:",$2,"File_or_shared_pages:",$3}' "/proc/$pid/statm" || :
     fi
-    awk '{print "CPU ticks (user + system):", $14+$15}' "/proc/$pid/stat"
 }
-measure
-echo 'Open the URL, verify the fingerprint, log in, then press Enter here to measure and stop.'
+ticks(){
+    awk 'FILENAME==ARGV[1] {p=$14+$15; next}
+        /^cpu / {for(i=2;i<=9;i++) total+=$i}
+        /^cpu[0-9]+ / {cores++}
+        END{printf "%.0f %.0f %d\n",p,total,cores}' "/proc/$pid/stat" /proc/stat
+}
+echo 'Open the URL, verify the fingerprint, log in, close the tab and press Enter.'
 read -r answer || exit 0
-measure
-sleep 10
-measure
-echo 'Stopping trial.'
+echo 'Waiting for connections to close, then measuring 30 seconds of idle time...'
+sleep 5
+start=$(ticks)
+sleep 30
+finish=$(ticks)
+echo '=== KVAS REPORT ==='
+echo "MemAvailable_before_KiB: ${before:-unknown}"
+echo "MemAvailable_running_KiB: $(available)"
+memory
+echo "$start $finish" | awk 'NF==6 && $5>$2 && $4>=$1 && $3==$6 && $3>0 {
+    print "CPU_ticks_delta:",$4-$1
+    printf "CPU_all: %.3f%% of total CPU capacity\n",100*($4-$1)/($5-$2)
+    ok=1
+} END{if(!ok)print "CPU_all: unavailable"}'
+kill "$pid"
+wait "$pid" || :
+pid=
+cd /
+rm -rf "$tmp"
+trap - EXIT INT TERM HUP
+sleep 2
+echo "MemAvailable_after_KiB: $(available)"
+echo '=== END REPORT ==='
