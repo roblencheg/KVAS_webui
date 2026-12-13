@@ -66,6 +66,12 @@ cp "$fixtures/${1##*/}" "$3"
             check(401,'-u','kvas:incorrect')
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
+            (d/'snapshot.sh').write_text('echo "<html>read-only fresh</html>"')
+            p.stdin.write('r\n')
+            p.stdin.flush()
+            assert any('Snapshot updated.' in line for line in p.stdout)
+            assert b'fresh' in subprocess.check_output(['curl','--noproxy','*','-ksS','-u','kvas:'+pw,'https://127.0.0.1:8787/'])
+            (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
             report,_=p.communicate('\n',timeout=5)
             assert 'CPU_ticks_delta:' in report and 'PSS_KiB:' in report and '=== END REPORT ===' in report
             assert pw not in report
