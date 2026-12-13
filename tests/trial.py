@@ -17,11 +17,6 @@ with tempfile.TemporaryDirectory() as td:
     # Simulate other-user directory permissions in an unprivileged test.
     t=t.replace('    cd /\n    rm -rf', '    chmod 700 "$tmp/www" 2>/dev/null || :\n    cd /\n    rm -rf')
     t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
-    # Use a non-executable mock interpreter and bypass only the shell's initial -x filter.
-    broken=d/'denied'
-    broken.write_text('exit 1')
-    t=t.replace('for shell in /opt/bin/sh /opt/bin/ash /bin/sh;',f'for shell in {broken} /bin/sh;')
-    t=t.replace('[ -x "$shell" ] || continue',':')
     (d/'trial.sh').write_text(t)
     (d/'edit.sh').write_text(Path('scripts/edit.sh').read_text().replace('chown "$3"', 'true'))
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
@@ -33,7 +28,7 @@ download) cp "$fixtures/$2.ipk" . ;;
 esac
 ''')
     (d/'opkg').chmod(0o700)
-    for m in ['lighttpd','auth','authn_file','openssl','cgi']:
+    for m in ['lighttpd','auth','authn_file','openssl','magnet']:
         base=m=='lighttpd'
         f='lighttpd' if base else f'mod_{m}.so'
         pkg='lighttpd' if base else f'lighttpd-mod-{m}'
@@ -41,6 +36,11 @@ esac
             data.add(src/f,arcname='./opt/'+('sbin/' if base else 'lib/lighttpd/')+f)
         with tarfile.open(d/(pkg+'.ipk'),'w:gz') as archive:
             archive.add(d/'data.tar.gz',arcname='./data.tar.gz')
+    # Local module links against system Lua. Simulate the extra Entware package.
+    with tarfile.open(d/'data.tar.gz','w:gz') as data:
+        pass
+    with tarfile.open(d/'liblua.ipk','w:gz') as archive:
+        archive.add(d/'data.tar.gz',arcname='./data.tar.gz')
     index = ''
     for archive in d.glob('*.ipk'):
         filename = archive.stem + '_1.4.85-1_mipsel-3.4.ipk'
@@ -66,7 +66,7 @@ cp "$fixtures/${1##*/}" "$3"
     rejected=subprocess.run(['sh',str(d/'reject.sh'),*cmd[2:],'edit'],env=dict(os.environ,fixtures=td),
                             capture_output=True,text=True,timeout=10)
     assert rejected.returncode and 'AUTH login: HTTP 401' in rejected.stdout, rejected.stderr
-    assert 'Password:' not in rejected.stdout and 'CGI POST:' not in rejected.stdout
+    assert 'Password:' not in rejected.stdout and 'PLAN POST:' not in rejected.stdout
     for args in [cmd[:2],cmd,cmd+['edit']]:
         if args[-1]=='edit':
             (d/'snapshot.sh').write_text('echo "read-only $KVAS_EDIT_TOKEN"')
@@ -87,20 +87,25 @@ cp "$fixtures/${1##*/}" "$3"
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
             if args[-1]=='edit':
-                assert any('CGI failed:' in l or 'CGI test: ' + str(broken) in l for l in lines)
                 assert any('AUTH anonymous: HTTP 401' in l for l in lines)
                 assert any('AUTH login: HTTP 200' in l for l in lines)
-                assert any('CGI POST: HTTP 200' in l for l in lines)
+                assert any('PLAN POST: HTTP 200' in l for l in lines)
                 assert not Path(f'/proc/{p.pid}/cwd/probe.headers').exists()
-                assert any('CGI OK: /bin/sh' in l for l in lines)
+                assert any('PLAN OK' in l for l in lines)
                 assert not Path(f'/proc/{p.pid}/cwd/pending').read_bytes()
                 url='https://127.0.0.1:8787'
                 client=['curl','--noproxy','*','-ksS','-u','kvas:'+pw]
                 token=subprocess.check_output(client+[url+'/']).decode().split()[-1]
                 assert len(token)==48
+                pending=Path(f'/proc/{p.pid}/cwd/pending')
+                headers=['-H','Content-Type: text/plain','-H','Origin: '+url,'-H','X-Kvas-Token: '+token]
+                for credentials,body,status in [(client[:4],'a'*80,401),(client,'a'*64,403),(client,'a'*16385,403)]:
+                    code=subprocess.check_output(credentials+headers+['-o','/dev/null','-w','%{http_code}','--data-binary',body,url+'/plan'])
+                    assert code.decode()==str(status) and not pending.read_bytes(),code
                 for source,key,code in [('https://example.org',token,403),(url,'no',403),(url,token,200)]:
-                    response=subprocess.check_output(client+['-w','%{http_code}','-H','Content-Type: text/plain','-H','Origin: '+source,'-H','X-Kvas-Token: '+key,'--data-binary','a'*64+'\n+example.org',url+'/plan.cgi']).decode()
+                    response=subprocess.check_output(client+['-w','%{http_code}','-H','Content-Type: text/plain','-H','Origin: '+source,'-H','X-Kvas-Token: '+key,'--data-binary','a'*64+'\n+example.org',url+'/plan']).decode()
                     assert response.endswith(str(code)),response
+                    if code==403: assert not pending.read_bytes()
                     assert ('QUEUED' in response)==(code==200)
                 plan=Path(f'/proc/{p.pid}/cwd/pending').read_text()
                 assert plan=='a'*64+'\n+example.org\n'
