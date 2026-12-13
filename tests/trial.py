@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as td:
     t=t.replace('[ "$(id -u)" = 0 ]','true').replace('uid=$(id -u nobody)','uid=$(id -u)')
     t=t.replace('server.username = "nobody"','').replace('chown "$uid"','true')
     t=t.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('bin=/opt/sbin/lighttpd','bin=/not-installed')
-    t=t.replace('sleep 10','sleep 1')
+    t=t.replace('sleep 30','sleep 1').replace('sleep 5','sleep 0').replace('sleep 2','sleep 0')
     (d/'trial.sh').write_text(t)
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
     (d/'opkg').write_text('''#!/bin/sh
@@ -66,7 +66,9 @@ cp "$fixtures/${1##*/}" "$3"
             check(401,'-u','kvas:incorrect')
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
-            p.communicate('\n',timeout=5)
+            report,_=p.communicate('\n',timeout=5)
+            assert 'CPU_ticks_delta:' in report and 'PSS_KiB:' in report and '=== END REPORT ===' in report
+            assert pw not in report
             assert p.returncode==0
             print('HTTPS, auth, subnet and stop checks passed')
         finally:
