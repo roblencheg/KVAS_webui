@@ -29,8 +29,17 @@ for candidate in dump octal; do
     encoder=
 done
 [ -n "$encoder" ] || fail 'No compatible hexdump or od -b -v'
+token=${KVAS_EDIT_TOKEN:-}
+base=
+if [ -n "$token" ]; then
+    case "$token" in *[!0-9a-f]*) fail 'Bad token';; esac
+    base=$(sha256sum "$file" | awk '{print $1}')
+fi
 data=$(head -c 262145 "$file" | hex) || fail "Cannot encode hosts.list"
 [ "${#data}" -eq "$((bytes * 2))" ] || fail 'List changed or unable to encode it. Retry.'
+if [ -n "$base" ]; then
+    [ "$base" = "$(sha256sum "$file" | awk '{print $1}')" ] || fail 'List changed'
+fi
 memory=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if(t && a!="") printf "%d/%d",a,t}' /proc/meminfo)
 version=$(awk '/^Version: /{print $2;exit}' /opt/lib/opkg/info/kvas.control 2>/dev/null | hex)
 case "$data$version" in *[!0-9a-fA-F]*) fail 'Unexpected encoder output';; esac
@@ -80,7 +89,7 @@ fi
 cat <<'HTML'
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>KVAS WebUI · Снимок</title>
 <style>
 *{box-sizing:border-box}
@@ -157,16 +166,25 @@ input{margin-top:14px}.hero h2,.line{overflow-wrap:anywhere}
 #details b{text-align:right}#details button,#more{margin-top:16px}
 #time{margin-top:6px;font-size:13px}
 @media(max-width:600px){#export{padding:8px;font-size:12px}.count{white-space:nowrap}#domains h2{font-size:15px}#domains>.between{flex-wrap:wrap}.hero>svg{opacity:.16}}
+#editor{margin-top:16px;padding:14px;background:var(--bg);border-radius:12px}
+#names{min-height:74px}#notice{margin-top:10px}button:disabled{opacity:.5;cursor:default}
+#list .row{flex-shrink:0}#list .text{padding:6px}
+@media(max-width:600px){#list small{display:none}#editor .actions{align-items:stretch;flex-direction:column}}
 </style>
 HTML
-printf '<div hidden id="snapshot" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
+printf '<div hidden id="snapshot" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
-<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.0-preview<br>Только чтение</footer></aside>
+<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.1-preview<br>Только чтение</footer></aside>
 <div id="shade"></div>
 <main><article><header><div class="row"><button id="menu" aria-label="Меню"></button><h1>Обзор</h1></div><div class="row"><span class="badge">Снимок</span><button id="theme" aria-label="Сменить тему"></button></div></header>
 <div id="overview"><section class="hero"><div class="row" id="version"></div><h2 id="vpnName"></h2><p id="vpnStatus"></p><p id="time"></p><button class="primary" id="openList">Открыть список</button></section>
 <div class="grid"></div></div>
 <section class="panel" id="domains"><div class="between"><div class="row"><h2>Список КВАС</h2><span class="count"></span></div><button id="export">Экспорт TXT</button></div>
+<div id="editor" hidden>
+<label for="names">Домены, маски или ссылки — по одному в строке</label>
+<textarea id="names" placeholder="example.org&#10;*.example.org" maxlength="32000"></textarea>
+<div id="changes"></div><div class="actions"><button id="add">Добавить в план</button><button class="primary" disabled id="send">Передать план в SSH</button></div>
+<p id="notice" role="status">Изменения применяются только после подтверждения в SSH. Новый план заменяет предыдущий.</p></div>
 <input type="search" placeholder="Найти домен, маску или IP" aria-label="Поиск">
 <div id="list"></div><button id="more" hidden>Показать ещё</button></section>
 <section id="details" class="panel" hidden></section>
@@ -274,6 +292,58 @@ $('#export').onclick=()=>{
 go(0);
 const entries=decode(el.textContent).split(/\r?\n/).map(s=>s.split('#')[0].trim()).filter(Boolean);
 el.remove();$('#export').disabled=!entries.length;
+const delta=new Map();
+const editor=!!info.token && location.protocol==='https:';
+function domain(raw){
+ let s=raw.trim().toLowerCase(),mask=s.startsWith('*.');
+ if(mask)s=s.slice(2);
+ if(!s||/[\s@\\]/.test(s)||(!/^https?:\/\//.test(s)&&s.includes('://')))throw Error();
+ const host=new URL(/^https?:\/\//.test(s)?s:'https://'+s).hostname.replace(/\.$/,'');
+ if(!valid(host))throw Error();
+ return (mask?'*.':'')+host;
+}
+function valid(s){
+ const h=s.replace(/^\*\./,'');
+ return h.length<=253 && h.includes('.') && /[a-z]/i.test(h.split('.').pop()) &&
+   h.split('.').every(v=>/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(v));
+}
+function plan(){
+ $('#changes').replaceChildren();
+ for(const [name,op] of delta){
+  const item=document.createElement('div'),cancel=document.createElement('button');
+  item.className='line between';item.textContent=op+' '+name;
+  cancel.textContent='Отменить';cancel.onclick=()=>{delta.delete(name);plan()};
+  item.append(cancel);$('#changes').append(item);
+ }
+ $('#send').disabled=!delta.size;
+ $('#notice').textContent=delta.size?'Проверь изменения. До подтверждения в SSH маршруты останутся прежними.':'До 50 правок за раз. Изменения применяются только после подтверждения в SSH.';
+ draw();
+}
+if(editor){
+ $('#editor').hidden=false;
+ $('footer').textContent='WebUI 0.2.1 · Правки через SSH';
+ details[6][0][1]='Подтверждение в SSH';
+ $('#add').onclick=()=>{
+  const raw=$('#names').value.split(/\r?\n/).filter(s=>s.trim());
+  try{
+   const existing=new Set(entries.map(s=>s.toLowerCase()));
+   const names=[...new Set(raw.map(domain))].filter(s=>!existing.has(s)&&!delta.has(s));
+   if(!names.length){$('#notice').textContent='Нет новых адресов.';return}
+   if(names.length+delta.size>50){$('#notice').textContent='Лимит — 50 изменений.';return}
+   for(const h of names)delta.set(h,'+');
+   $('#names').value='';plan();
+  }catch{$('#notice').textContent='Проверь адреса. Весь ввод оставлен без изменений.'}
+ };
+ $('#send').onclick=async()=>{
+  const body=[info.base,...Array.from(delta,([h,op])=>op+h)].join('\n');
+  $('#send').disabled=true;
+  try{
+   const r=await fetch('/plan.cgi',{method:'POST',headers:{'Content-Type':'text/plain','X-Kvas-Token':info.token},body});
+   if(!r.ok||(await r.text()).trim()!=='QUEUED')throw Error();
+   $('#notice').textContent='План передан. В SSH введи p, проверь строки и подтверди командой APPLY. Затем нажми Ctrl+F5.';
+  }catch{$('#notice').textContent='Не удалось передать план. Проверь сеанс и адрес панели.';$('#send').disabled=false}
+ };
+}
 let matches,limit;
 function draw(){
  const list=$('#list');list.replaceChildren();
@@ -282,7 +352,17 @@ function draw(){
   const row=document.createElement('div'),name=document.createElement('b'),kind=document.createElement('small');
   row.className='line between';name.textContent=value;
   kind.textContent=value.includes('*')?'Маска':/^[\d.\/-]+$/.test(value)?'IP / сеть':/^[a-z\d.-]+$/i.test(value)?'Домен':'Запись';
-  row.append(name,kind);list.append(row);
+  const tools=document.createElement('span');tools.className='row';tools.append(kind);
+  if(editor && valid(value)){
+   const remove=document.createElement('button');remove.className='text';remove.innerHTML=icon('trash');
+   remove.setAttribute('aria-label','Удалить '+value);remove.disabled=delta.has(value);
+   remove.onclick=()=>{
+    if(delta.size>=50){$('#notice').textContent='Лимит — 50 изменений.';return}
+    delta.set(value,'-');plan();$('#editor').scrollIntoView({block:'center'});
+   };
+   tools.append(remove);
+  }
+  row.append(name,tools);list.append(row);
  }
  if(!matches.length)list.textContent=entries.length?'Совпадений нет':'Список пуст';
  $('#more').hidden=matches.length<=limit;
