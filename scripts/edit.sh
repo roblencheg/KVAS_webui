@@ -13,24 +13,33 @@ if [ "$1" = setup ]; then
     chown "$3" pending token origin
     chmod 400 token origin
     chmod 600 pending
-    cat > www/plan.cgi <<'HANDLER'
-#!/bin/sh
-set -eu
-PATH=/opt/bin:/opt/sbin:/bin:/usr/bin
-export PATH
-cd "${0%/*}/.."
-reject(){ printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nDenied\n'; exit 0; }
-[ "${REQUEST_METHOD:-}" = POST ] && [ "${REMOTE_USER:-}" = kvas ] || reject
-[ "${HTTP_ORIGIN:-}" = "$(cat origin)" ] && [ "${HTTP_X_KVAS_TOKEN:-}" = "$(cat token)" ] || reject
-[ "${CONTENT_TYPE:-}" = text/plain ] || reject
-case "${CONTENT_LENGTH:-}" in ''|*[!0-9]*) reject;; esac
-[ "$CONTENT_LENGTH" -gt 64 ] && [ "$CONTENT_LENGTH" -le 16384 ] || reject
-body=$(head -c "$CONTENT_LENGTH")
-[ "${#body}" = "$CONTENT_LENGTH" ] || reject
-printf '%s\n' "$body" > pending
-printf 'Content-Type: text/plain\r\nCache-Control: no-store\r\n\r\nQUEUED\n'
+    cat > plan.lua <<'HANDLER'
+local r = lighty.r
+local h = r.req_header
+local dir = r.req_attr["physical.doc-root"] .. "/../"
+local function line(name)
+    local f = assert(io.open(dir .. name, "r"))
+    local value = assert(f:read("*l"))
+    f:close()
+    return value
+end
+if r.req_attr["request.method"] ~= "POST" or r.req_env["REMOTE_USER"] ~= "kvas"
+    or h["Content-Type"] ~= "text/plain" or h["Origin"] ~= line("origin")
+    or h["X-Kvas-Token"] ~= line("token") then return 403 end
+local b = r.req_body
+if b.len <= 64 or b.len > 16384 then return 403 end
+if not b.collect then return 0 end
+local body = b.get
+if not body or #body ~= b.len then return 400 end
+local f = assert(io.open(dir .. "pending", "w"))
+local ok = f:write(body, "\n")
+if not f:close() or not ok then return 500 end
+r.resp_header["Cache-Control"] = "no-store"
+r.resp_header["Content-Type"] = "text/plain"
+r.resp_body.set("QUEUED")
+return 200
 HANDLER
-    chmod 555 www/plan.cgi
+    chmod 444 plan.lua
     exit 0
 fi
 [ "$1" = review ] || die 'Invalid mode'
