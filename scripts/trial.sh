@@ -164,7 +164,8 @@ CONF
 # Restrict clients to the same /24 even if a router forwards other subnets.
 printf '$HTTP["remoteip"] != "%s.0/24" { url.access-deny = ("") }\n' "${ip%.*}" >> trial.conf
 if [ -n "$extra" ]; then
-    printf '%s\n' 'server.modules += ("mod_cgi")' 'cgi.assign = (".cgi" => "/bin/sh")' 'server.max-request-size = 24' >> trial.conf
+    printf '%s\n' 'server.modules += ("mod_cgi")' 'server.max-request-size = 24' >> trial.conf
+    cp trial.conf base.conf
 fi
 chmod 711 "$tmp"
 chown "$uid" users www/index.html cert.pem key.pem
@@ -176,12 +177,56 @@ if [ -n "$extra" ]; then
 else
     chmod 711 www
 fi
-"$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
-"$bin" -m "$mods" -D -f "$tmp/trial.conf" &
-pid=$!
-sleep 1
-kill -0 "$pid" 2>/dev/null || fail 'Start failed'
-awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || fail 'Privileges not dropped'
+start_server(){
+    "$bin" -m "$mods" -tt -f "$tmp/trial.conf" || fail 'Configuration check failed'
+    "$bin" -m "$mods" -D -f "$tmp/trial.conf" &
+    pid=$!
+    sleep 1
+    kill -0 "$pid" 2>/dev/null || fail 'Start failed'
+    awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || fail 'Privileges not dropped'
+}
+probe_plan(){
+    # Exercise the same endpoint as the browser. No real list hash or KVAS commands.
+    probe=0000000000000000000000000000000000000000000000000000000000000000
+    probe="$probe
++probe.invalid"
+    : > pending
+    code=$(printf 'user = "kvas:%s"\nheader = "X-Kvas-Token: %s"\n' "$pass" "$KVAS_EDIT_TOKEN" |
+        curl -q --config - --silent --show-error --max-time 6 --noproxy '*' \
+        --cacert "$tmp/cert.pem" --header "Origin: https://$ip:8787" \
+        --header 'Content-Type: text/plain' --data-binary "$probe" \
+        --output "$tmp/result" --write-out '%{http_code}' "https://$ip:8787/plan.cgi") || code=000
+    received=$(head -c 100 pending)
+    : > pending
+    [ "$code" = 200 ] && [ "$(cat result)" = QUEUED ] && [ "$received" = "$probe" ]
+}
+if [ -n "$extra" ]; then
+    command -v curl >/dev/null || fail 'curl required for the CGI self-test'
+    ready=no
+    for shell in /opt/bin/sh /opt/bin/ash /bin/sh; do
+        [ -x "$shell" ] || continue
+        echo "CGI test: $shell"
+        cp base.conf trial.conf
+        printf 'cgi.assign = (".cgi" => "%s")\n' "$shell" >> trial.conf
+        start_server
+        if probe_plan; then
+            echo "CGI OK: $shell (queue cleared)"
+            ready=yes
+            break
+        fi
+        echo "CGI failed: $shell HTTP $code" >&2
+        kill "$pid" 2>/dev/null || :
+        wait "$pid" || :
+        pid=
+        case "$code" in 500|502|503) ;; *) break;; esac
+    done
+    if [ "$ready" != yes ]; then
+        ls -ld /opt/bin/sh /opt/bin/ash /opt/bin/busybox /bin/sh /bin/busybox 2>/dev/null || :
+        fail 'CGI self-test failed. KVAS was not changed.'
+    fi
+else
+    start_server
+fi
 printf 'URL: https://%s:8787/\nUser: kvas\nPassword: %s\n' "$ip" "$pass"
 openssl x509 -in cert.pem -noout -fingerprint -sha256
 unset pass hash
@@ -211,6 +256,7 @@ echo 'Type r and Enter to rebuild the snapshot, or just Enter to measure and sto
 if [ -n "$extra" ]; then echo 'p: review pending edits. Only APPLY writes changes.'; fi
 while IFS= read -r answer; do
     if [ "$answer" = p ] && [ -n "$extra" ]; then
+        if [ ! -s pending ]; then echo 'No plan in queue. Send it from the browser first.'; continue; fi
         if sh "$here/edit.sh" review; then answer=r; else continue; fi
     fi
     case "$answer" in
