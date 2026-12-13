@@ -138,6 +138,7 @@ server.bind = "$ip"
 server.port = 8787
 server.username = "nobody"
 server.document-root = "$tmp/www"
+server.stat-cache-engine = "disable"
 server.max-connections = 8
 server.max-keep-alive-idle = 3
 server.follow-symlink = "disable"
@@ -187,7 +188,21 @@ ticks(){
         END{printf "%.0f %.0f %d\n",p,total,cores}' "/proc/$pid/stat" /proc/stat
 }
 echo 'Open the URL, verify the fingerprint, log in, close the tab and press Enter.'
-read -r answer || exit 0
+echo 'Type r and Enter to rebuild the snapshot, or just Enter to measure and stop.'
+while IFS= read -r answer; do
+    case "$answer" in
+        '') break ;;
+        r|R)
+            if sh "$here/snapshot.sh" > "$tmp/new.html" &&
+               chown "$uid" "$tmp/new.html" && chmod 400 "$tmp/new.html" &&
+               mv -f "$tmp/new.html" "$tmp/www/index.html"; then
+                echo 'Snapshot updated. Reload the browser tab (Ctrl+F5).'
+            else
+                echo 'Refresh failed. Previous snapshot retained.' >&2
+            fi ;;
+        *) echo 'Enter r to refresh or press Enter to stop.' ;;
+    esac
+done
 echo 'Waiting for connections to close, then measuring 30 seconds of idle time...'
 sleep 5
 start=$(ticks)
