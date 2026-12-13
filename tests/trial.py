@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory() as td:
     t=t.replace('server.username = "nobody"','').replace('chown "$uid"','true')
     t=t.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('bin=/opt/sbin/lighttpd','bin=/not-installed')
     t=t.replace('sleep 30','sleep 1').replace('sleep 5','sleep 0').replace('sleep 2','sleep 0')
+    t=t.replace('/opt/etc/kvas-webui-tls',str(d/'tls')).replace('"0:700"',f'"{os.getuid()}:700"')
     # Simulate other-user directory permissions in an unprivileged test.
     t=t.replace('    cd /\n    rm -rf', '    chmod 700 "$tmp/www" 2>/dev/null || :\n    cd /\n    rm -rf')
     t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
@@ -67,8 +68,9 @@ cp "$fixtures/${1##*/}" "$3"
                             capture_output=True,text=True,timeout=10)
     assert rejected.returncode and 'AUTH login: HTTP 401' in rejected.stdout, rejected.stderr
     assert 'Password:' not in rejected.stdout and 'PLAN POST:' not in rejected.stdout
-    for args in [cmd[:2],cmd,cmd+['edit']]:
-        if args[-1]=='edit':
+    previous=None
+    for args in [cmd[:2],cmd,cmd+['edit'],cmd+['edit','local-tls'],cmd+['edit','local-tls']]:
+        if 'edit' in args:
             (d/'snapshot.sh').write_text('echo "read-only $KVAS_EDIT_TOKEN"')
         p=subprocess.Popen(args,env=dict(os.environ,fixtures=td),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         try:
@@ -82,11 +84,21 @@ cp "$fixtures/${1##*/}" "$3"
                 result=subprocess.check_output(['curl','--noproxy','*','--max-time','4','-ksS','-w','%{http_code}',*args,'https://127.0.0.1:8787/']).decode()
                 assert result.endswith(str(code)),result
                 assert ('read-only' in result)==(code==200)
+            if args[-1]=='local-tls':
+                tls=d/'tls'
+                assert {f.name for f in tls.iterdir()}=={'key.pem','ca.pem','cert.pem'}
+                assert not Path(f'/proc/{p.pid}/cwd/issuer').exists()
+                assert (tls/'key.pem').stat().st_mode & 0o077 == 0
+                cert=(tls/'cert.pem').read_bytes()
+                if previous: assert cert==previous
+                previous=cert
+                assert subprocess.call(['openssl','verify','-CAfile',str(tls/'ca.pem'),'-verify_ip','127.0.0.2',str(tls/'cert.pem')],stderr=subprocess.DEVNULL)!=0
+                assert subprocess.check_output(['curl','--noproxy','*','--cacert',str(tls/'ca.pem'),'-sS','-w','%{http_code}','-o','/dev/null','https://127.0.0.1:8787/'])==b'401'
             check(401)
             check(401,'-u','kvas:incorrect')
             check(200,'-u','kvas:'+pw)
             check(403,'--interface','127.0.1.1','-u','kvas:'+pw)
-            if args[-1]=='edit':
+            if 'edit' in args:
                 assert any('AUTH anonymous: HTTP 401' in l for l in lines)
                 assert any('AUTH login: HTTP 200' in l for l in lines)
                 assert any('PLAN POST: HTTP 200' in l for l in lines)
