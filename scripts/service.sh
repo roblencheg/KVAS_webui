@@ -1,0 +1,238 @@
+#!/bin/sh
+set -eu
+umask 077
+export LC_ALL=C
+PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+export PATH
+base=/opt/etc/kvas-webui
+state=$base/state
+app=$base/current
+tls=/opt/etc/kvas-webui-tls
+run=/tmp/kvas-webui-service
+init=/opt/etc/init.d/S99kvaswebui
+die(){ echo "ERROR: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die 'Run from Entware root shell'
+uid=$(id -u nobody)
+[ "$uid" -gt 0 ] || die 'Invalid nobody account'
+owned(){
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+    ls -ldn "$1" | awk -v m="$2" 'NR==1{ok=($1==m && $3=="0")} END{exit !(NR==1 && ok)}'
+}
+safe_run(){
+    owned "$run" drwx--x--x && owned "$run/private" drwx------ || die 'Unsafe runtime directory'
+}
+alive(){
+    [ -r "$run/private/$1.pid" ] || return 1
+    read -r pid born < "$run/private/$1.pid" || return 1
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ -r "/proc/$pid/stat" ] && awk -v t="$born" '$22==t && $3!="Z"{live=1} END{exit !live}' "/proc/$pid/stat"
+}
+remember(){
+    awk 'NF>=22{print $1,$22}' "/proc/$2/stat" > "$run/private/$1.pid"
+}
+stop(){
+    [ -e "$run" ] || return 0
+    safe_run
+    for name in web worker; do
+        if alive "$name"; then
+            if [ "$name" = worker ] && [ -s "$run/request" ]; then
+                n=0
+                while [ "$(head -n1 "$run/request")" != "$(awk '{print $1}' "$run/result")" ]; do
+                    alive worker || break
+                    [ "$n" -lt 60 ] || die 'Worker busy. Inspect KVAS before restarting.'
+                    sleep 1; n=$((n+1))
+                done
+            fi
+            kill "$pid" 2>/dev/null || :
+            n=0
+            while alive "$name"; do
+                [ "$n" -lt 6 ] || die "Cannot stop $name"
+                sleep 1; n=$((n+1))
+            done
+        fi
+    done
+    rm -rf "$run"
+}
+start(){
+    if [ -e "$run" ]; then
+        safe_run
+        if alive worker && alive web; then echo 'Already running'; return; fi
+        stop
+    fi
+    owned "$tls" drwx------ || die 'Check TLS directory'
+    ip=$(cat "$state/ip")
+    login=$(cut -d: -f1 "$state/users")
+    case "$login" in ''|*[!a-zA-Z0-9_-]*) die 'Invalid user';; esac
+    case "$ip" in ''|*[!0-9.]*) die 'Invalid IP';; esac
+    openssl verify -purpose sslserver -CAfile "$tls/ca.pem" -verify_ip "$ip" "$tls/cert.pem" || die 'Check clock and TLS'
+    mkdir "$run" || die 'Cannot create runtime'
+    mkdir "$run/private" "$run/www"
+    chmod 711 "$run" "$run/www"
+    (
+        cd "$run"
+        trap '' HUP
+        printf 'https://%s:8787\n' "$ip" > origin
+        echo "$login" > login
+        openssl rand -hex 24 > token
+        echo 0 > request
+        echo '0 ready' > result
+        if command -v mkfifo >/dev/null; then mkfifo wake; else mknod wake p; fi
+        cp "$app/api.lua" api.lua
+        chmod 444 origin login result api.lua
+        chown "$uid" request wake token
+        chmod 600 request wake
+        chmod 400 token
+        # Check the target crypt implementation with a random probe credential.
+        secret=$(openssl rand -hex 20)
+        printf '%s:' "$login" > users
+        printf '%s\n' "$secret" | openssl passwd -6 -stdin >> users
+        printf 'Authorization: Basic %s\nX-Kvas-Token: %s\nOrigin: https://%s:8787\n' \
+            "$(printf '%s:%s' "$login" "$secret" | openssl base64 -A)" "$(cat token)" "$ip" > private/headers
+        unset secret
+        chown "$uid" users
+        chmod 400 users
+        cat > private/light.conf <<CONF
+server.modules = ("mod_access","mod_openssl","mod_auth","mod_authn_file","mod_magnet")
+server.username = "nobody"
+server.bind = "$ip"
+server.port = 8787
+server.document-root = "$run/www"
+server.follow-symlink = "disable"
+server.stat-cache-engine = "disable"
+server.max-connections = 8
+server.max-keep-alive-idle = 3
+server.max-request-size = 24
+server.errorlog = "/dev/null"
+index-file.names = ("index.html")
+mimetype.assign = (".html" => "text/html; charset=utf-8")
+ssl.engine = "enable"
+ssl.pemfile = "$tls/cert.pem"
+ssl.privkey = "$tls/key.pem"
+auth.backend = "htpasswd"
+auth.backend.htpasswd.userfile = "$run/users"
+auth.require = ("/" => ("method" => "basic", "realm" => "KVAS WebUI", "require" => "user=$login"))
+\$HTTP["remoteip"] != "${ip%.*}.0/24" { url.access-deny = ("") }
+magnet.attract-physical-path-to = ("$run/api.lua")
+CONF
+        sh "$app/worker.sh" "$app" "$state" "$uid" </dev/null >private/worker.log 2>&1 &
+        remember worker $!
+        n=0
+        while [ ! -f private/ready ]; do
+            alive worker && [ "$n" -lt 15 ] || { cat private/worker.log; die 'Snapshot failed'; }
+            sleep 1; n=$((n+1))
+        done
+        lib="$app/runtime/lib"
+        bin="$app/runtime/sbin/lighttpd"
+        LD_LIBRARY_PATH="$lib:/opt/lib" "$bin" -m "$lib/lighttpd" -tt -f "$run/private/light.conf"
+        LD_LIBRARY_PATH="$lib:/opt/lib" "$bin" -m "$lib/lighttpd" -D -f "$run/private/light.conf" </dev/null >/dev/null 2>private/start.log &
+        remember web $!
+        sleep 1
+        alive web || { cat private/start.log; die 'Cannot bind panel. Stop the trial first.'; }
+        awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || die 'Server UID'
+        probe(){
+            curl -q -sS --noproxy '*' --cacert "$tls/ca.pem" --max-time 6 --output private/response --write-out '%{http_code}' "$@"
+        }
+        url="https://$ip:8787"
+        [ "$(probe "$url/")" = 401 ] || die 'Authentication required'
+        [ "$(probe -H "@$run/private/headers" "$url/")" = 200 ] || die 'SHA512-crypt login check failed'
+        grep -Fq -f token private/response || die 'Wrong instance'
+        [ "$(probe -H "@$run/private/headers" -H 'Content-Type: text/plain' --data status "$url/api")" = 200 ] &&
+        [ "$(cat private/response)" = '0 ready' ] || die 'API check failed'
+        check=$(openssl rand -hex 16)
+        printf '%s refresh\n' "$check" > private/probe
+        [ "$(probe -H "@$run/private/headers" -H 'Content-Type: text/plain' --data-binary @private/probe "$url/api")" = 202 ] ||
+            die 'Cannot submit snapshot request'
+        n=0
+        while [ "$(cat result)" != "$check ok" ]; do
+            alive worker && [ "$n" -lt 12 ] || die 'Worker did not refresh snapshot'
+            sleep 1; n=$((n+1))
+        done
+        echo 'HTTPS, login and refresh OK'
+        rm -f private/headers private/response private/probe
+        cp "$state/users" private/newuser
+        chown "$uid" private/newuser
+        chmod 400 private/newuser
+        mv private/newuser users
+        echo "KVAS WebUI 0.3.0 OK  $url/  user=$login"
+    )
+}
+credentials(){
+    printf 'Login [kvas]: '
+    IFS= read -r user
+    user=${user:-kvas}
+    case "$user" in *[!a-zA-Z0-9_-]*) die 'Use letters, digits, - or _';; esac
+    [ "${#user}" -le 32 ] || die 'Login too long'
+    echo 'Use a unique password of at least 14 characters.'
+    hash=$(openssl passwd -6)
+    case "$hash" in '$6$'*) ;; *) die 'Password error';; esac
+    printf '%s:%s\n' "$user" "$hash" > "$state/users.new"
+    mv "$state/users.new" "$state/users"
+}
+managed(){
+    owned "$base" drwx------ && [ -f "$base/.managed" ] || die 'Unknown installation'
+}
+cmd=${1:-status}
+if [ "$cmd" != install ]; then managed; fi
+case "$cmd" in
+    start) trap 'stop' EXIT; start; trap - EXIT ;;
+    stop) stop ;;
+    restart) stop; trap 'stop' EXIT; start; trap - EXIT ;;
+    status)
+        [ -d "$run" ] || die "Stopped"
+        safe_run
+        for name in web worker; do
+            alive "$name" || die "$name stopped"
+            echo "$name PID $pid"
+            grep -E '^(VmRSS|RssAnon):' "/proc/$pid/status"
+            awk '{print "CPU ticks:",$14+$15}' "/proc/$pid/stat"
+        done ;;
+    password) credentials; stop; start ;;
+    remove)
+        stop
+        if [ -f "$init" ]; then grep -qx '# KVAS-WebUI managed' "$init" || die 'Unrelated init file'; rm "$init"; fi
+        rm -rf "$base/current" "$base/previous"
+        rm -f "$state/users"
+        echo "Service removed. TLS and recovery data retained in $tls and $state" ;;
+    install|update)
+        here=$(cd "$(dirname "$0")" && pwd)
+        [ -d /opt/etc/init.d ] || die 'Entware init.d is missing'
+        if [ "$cmd" = install ]; then
+            ip=${2:-192.168.1.1}
+            [ ! -e "$init" ] && [ ! -L "$init" ] || die 'Init file exists. Use update.'
+            if [ -e "$base" ]; then managed; else mkdir "$base"; touch "$base/.managed"; fi
+            mkdir -p "$state"
+            [ ! -e "$base/current" ] || die 'Already installed'
+        else
+            ip=$(cat "$state/ip")
+            grep -qx '# KVAS-WebUI managed' "$init" || die 'Invalid init file'
+        fi
+        stage=$(mktemp -d "$base/stage.XXXXXX")
+        trap 'rm -rf "$stage"' EXIT
+        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh api.lua; do cp "$here/$f" "$stage/$f"; done
+        sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
+        if [ "$cmd" = install ]; then
+            credentials
+            echo "$ip" > "$state/ip"
+        else
+            stop
+            rm -rf "$base/previous"
+            mv "$app" "$base/previous"
+        fi
+        mv "$stage" "$app" || { [ ! -d "$base/previous" ] || mv "$base/previous" "$app"; exit 1; }
+        trap - EXIT
+        if ! sh "$app/service.sh" start; then
+            mv "$app" "$stage"
+            if [ -d "$base/previous" ]; then
+                mv "$base/previous" "$app"
+                sh "$app/service.sh" start
+            fi
+            rm -rf "$stage"
+            die 'Activation failed'
+        fi
+        if [ "$cmd" = install ]; then
+            printf '%s\n' '#!/bin/sh' '# KVAS-WebUI managed' 'exec /bin/sh /opt/etc/kvas-webui/current/service.sh "$@"' > "$base/init"
+            chmod 755 "$base/init"
+            mv "$base/init" "$init"
+        fi ;;
+    *) die 'Use install, update, status, start, stop, restart, password or remove' ;;
+esac
