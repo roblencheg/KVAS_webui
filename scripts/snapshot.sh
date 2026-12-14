@@ -29,6 +29,8 @@ for candidate in dump octal; do
     encoder=
 done
 [ -n "$encoder" ] || fail 'No compatible hexdump or od -b -v'
+panel=0
+[ "${KVAS_PANEL:-}" != 1 ] || panel=1
 token=${KVAS_EDIT_TOKEN:-}
 base=
 if [ -n "$token" ]; then
@@ -170,9 +172,13 @@ input{margin-top:14px}.hero h2,.line{overflow-wrap:anywhere}
 #names{min-height:74px}#notice{margin-top:10px}button:disabled{opacity:.5;cursor:default}
 #list .row{flex-shrink:0}#list .text{padding:6px}
 @media(max-width:600px){#list small{display:none}#editor .actions{align-items:stretch;flex-direction:column}}
+#review{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:14px;border-radius:10px}
+#refresh{font-size:13px;padding:8px 11px}
+#toast{max-width:92vw}
+@media(max-width:480px){header{flex-wrap:wrap}#refresh{padding:7px}}
 </style>
 HTML
-printf '<div hidden id="snapshot" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
+printf '<div hidden id="snapshot" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
 <aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.3<br>Только чтение</footer></aside>
 <div id="shade"></div>
@@ -188,7 +194,10 @@ cat <<'HTML'
 <input type="search" placeholder="Найти домен, маску или IP" aria-label="Поиск">
 <div id="list"></div><button id="more" hidden>Показать ещё</button></section>
 <section id="details" class="panel" hidden></section>
-<p>Данные на момент запуска. Для обновления запусти новый сеанс. Проверка прохождения трафика не выполнялась.</p>
+<div id="recovery" class="panel" hidden><h2>Восстановление списка</h2><p>Можно отменить последнее успешное изменение через панель, если после него список не менялся.</p><button id="restore">Вернуть предыдущий список</button></div>
+<dialog id="confirm" aria-labelledby="caption"><h2 id="caption"></h2><p id="message"></p><pre id="review" hidden></pre><div class="actions"><button id="cancel">Отменить</button><button class="primary" id="accept">Применить</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<p id="hint">Данные на момент запуска. Для обновления запусти новый сеанс. Проверка прохождения трафика не выполнялась.</p>
 </article></main>
 <script>
 'use strict';
@@ -266,7 +275,9 @@ pages.forEach((name,i)=>{
  if(i===5)$('nav').append(document.createElement('hr'));
  $('nav').append(button);
 });
+const live=info.panel==='1' && !!info.token && location.protocol==='https:';
 function go(i){
+ $('#recovery').hidden=!live||i!==6;
  menu(false);
  document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',i===j));
  $('h1').textContent=pages[i];
@@ -316,7 +327,7 @@ function plan(){
   item.append(cancel);$('#changes').append(item);
  }
  $('#send').disabled=!delta.size;
- $('#notice').textContent=delta.size?'Проверь изменения. До подтверждения в SSH маршруты останутся прежними.':'До 50 правок за раз. Изменения применяются только после подтверждения в SSH.';
+ $('#notice').textContent=live?(delta.size?'Проверь план перед применением.':'До 50 правок за раз.'):delta.size?'Проверь изменения. До подтверждения в SSH маршруты останутся прежними.':'До 50 правок за раз. Изменения применяются только после подтверждения в SSH.';
  draw();
 }
 if(editor){
@@ -372,5 +383,89 @@ function search(){
  matches=entries.filter(s=>s.toLowerCase().includes(q));limit=40;draw();
 }
 $('input').oninput=search;$('#more').onclick=()=>{limit+=40;draw()};search();
+if(live){
+ $('footer').textContent='WebUI 0.3.0 · Локальная панель';
+ details[6][0][1]='Правки в браузере';
+ details[6].push(['Восстановление','Одна предыдущая версия списка']);
+ $('#hint').textContent='Данные обновляются по кнопке. Состояние интерфейса не гарантирует прохождение трафика.';
+ $('#send').textContent='Проверить и применить';
+ $('#notice').textContent='До 50 правок за раз. Перед записью ты увидишь весь план.';
+ const dialog=$('#confirm'),accept=$('#accept'),cancel=$('#cancel'),title=$('#caption'),message=$('#message'),review=$('#review');
+ const refresh=document.createElement('button');
+ refresh.textContent='Обновить';refresh.id='refresh';
+ $('.badge').replaceWith(refresh);
+ let busy=false;
+ dialog.oncancel=e=>{if(busy)e.preventDefault()};
+ cancel.onclick=()=>dialog.close();
+ function show(head,text,lines=''){
+  title.textContent=head;message.textContent=text;
+  review.hidden=!lines;review.textContent=lines;
+  if(!dialog.open)dialog.showModal();
+ }
+ async function call(body){
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
+  let r;
+  try{r=await fetch('/api',{method:'POST',cache:'no-store',headers:{'Content-Type':'text/plain','X-Kvas-Token':info.token},body,signal:ctrl.signal})}finally{clearTimeout(timer)}
+  if(r.status===409)throw Error('Другая операция уже выполняется. Обнови снимок чуть позже.');
+  if(r.status===403)throw Error('Сеанс изменился. Перезагрузи страницу.');
+  if(!r.ok)throw Error('Запрос отклонён. Проверь состояние панели.');
+  return (await r.text()).trim();
+ }
+ async function run(action,data){
+  if(busy)return;
+  busy=true;accept.hidden=cancel.hidden=true;
+  show(action==='refresh'?'Обновляем снимок':'Применяем изменения','Дождись ответа роутера.');
+  try{
+   const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+   if(await call(id+' '+action+'\n'+data)!==id)throw Error();
+   for(let i=0;i<32;i++){
+    await new Promise(resolve=>setTimeout(resolve,i<3?450:2000));
+    const [current,status]= (await call('status')).split(' ');
+    if(current!==id)continue;
+    if(status==='ok'||status==='saved'){
+     try{sessionStorage.setItem('kvas-feedback',action)}catch{}
+     location.reload();return;
+    }
+    const errors={
+     stale:'Список уже изменился. Обнови снимок и составь план заново.',
+     missing:'Нет резервной копии, которая соответствует текущему списку.',
+     reverted:'KVAS вернул ошибку. Предыдущий список восстановлен. Проверь DNS и VPN.',
+     invalid:'Проверь записи, комментарии и дубли. Список не изменён.',
+     'saved-snapshot':'Список записан, но снимок устарел. Нажми «Обновить».'
+    };
+    throw Error(errors[status]||'Проверь список, DNS и VPN перед следующей операцией. Журнал доступен через SSH.');
+   }
+   throw Error();
+  }catch(e){
+   show('Проверь результат',e.name==='Error'&&e.message?e.message:'Ответ не получен. Обнови снимок перед повторной попыткой.');
+   cancel.hidden=false;cancel.textContent='Закрыть';
+  }finally{busy=false}
+ }
+ function ask(action){
+  const restore=action==='restore',update=action==='refresh';
+  const lines=action==='apply'?Array.from(delta,([h,op])=>op+h).join('\n'):'';
+  if(update&&!delta.size&&!$('#names').value.trim())return run(action,'');
+  cancel.hidden=accept.hidden=false;cancel.textContent='Отменить';
+  accept.textContent=restore?'Восстановить':update?'Обновить':'Применить';
+  show(restore?'Вернуть предыдущий список?':update?'Сбросить черновик?':'Применить план?',
+    update?'При обновлении несохранённые правки исчезнут.':
+    (restore?'Текущий список заменится предыдущей версией. ':'Перед записью панель сохранит копию списка. ')+
+    'Обновление KVAS может временно прервать DNS и VPN.',lines);
+  accept.onclick=()=>run(action,update?'':info.base+(lines?'\n'+lines:''));
+  cancel.focus();
+ }
+ refresh.onclick=()=>ask('refresh');
+ $('#send').onclick=()=>ask('apply');
+ $('#restore').onclick=()=>ask('restore');
+ try{
+  const result=sessionStorage.getItem('kvas-feedback');
+  sessionStorage.removeItem('kvas-feedback');
+  if(result){
+   if(result==='apply')go(1);
+   $('#toast').textContent=({apply:'Список обновлён. Проверь VPN и DNS.',refresh:'Снимок обновлён',restore:'Предыдущий список восстановлен'})[result];
+   $('#toast').hidden=false;setTimeout(()=>$('#toast').hidden=true,5000);
+  }
+ }catch{}
+}
 </script></html>
 HTML
