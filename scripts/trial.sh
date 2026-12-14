@@ -191,6 +191,12 @@ EXT
         ;;
     *) fail 'Unknown TLS mode' ;;
 esac
+# Provision verified binaries and local TLS once, without starting a trial server.
+if [ -n "${5:-}" ]; then
+    [ "$5" = stage ] && [ "$4" = local-tls ] && [ -n "$extra" ] && [ -n "$feed" ] || fail 'Invalid stage'
+    cp -R packages/opt "$here/runtime"
+    exit 0
+fi
 cat > trial.conf <<CONF
 server.modules = ("mod_access", "mod_openssl", "mod_auth", "mod_authn_file")
 server.bind = "$ip"
