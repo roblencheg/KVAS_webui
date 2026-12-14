@@ -14,10 +14,12 @@ with tempfile.TemporaryDirectory() as td:
     t=t.replace('server.username = "nobody"','').replace('chown "$uid"','true')
     t=t.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('bin=/opt/sbin/lighttpd','bin=/not-installed')
     t=t.replace('sleep 30','sleep 1').replace('sleep 5','sleep 0').replace('sleep 2','sleep 0')
-    t=t.replace('/opt/etc/kvas-webui-tls',str(d/'tls')).replace('"0:700"',f'"{os.getuid()}:700"')
+    t=t.replace('/opt/etc/kvas-webui-tls',str(d/'tls')).replace('$3=="0"',f'$3=="{os.getuid()}"')
     # Simulate other-user directory permissions in an unprivileged test.
     t=t.replace('    cd /\n    rm -rf', '    chmod 700 "$tmp/www" 2>/dev/null || :\n    cd /\n    rm -rf')
-    t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
+    t=t.replace('pid=$!', 'pid=$!\nif [ -n "$extra" ]; then rights=$(/usr/bin/stat -c %a www); other=${rights#??}; chmod "$other$other$other" www; fi')
+    (d/'stat').write_text("#!/bin/sh\necho 'stat: unsupported option' >&2\nexit 1\n")
+    (d/'stat').chmod(0o700)
     (d/'trial.sh').write_text(t)
     (d/'edit.sh').write_text(Path('scripts/edit.sh').read_text().replace('chown "$3"', 'true'))
     (d/'snapshot.sh').write_text('echo "<html>read-only</html>"')
@@ -138,3 +140,19 @@ cp "$fixtures/${1##*/}" "$3"
             if p.poll() is None:
                 p.terminate()
                 p.wait(timeout=5)
+
+    # Reuse must fail closed for shared directories, other owners and symlinks.
+    def reject_store():
+        result=subprocess.run(cmd+['edit','local-tls'],env=dict(os.environ,fixtures=td),
+                              input='',capture_output=True,text=True,timeout=10)
+        assert result.returncode and 'Expected a root-only TLS directory' in result.stderr, result.stderr
+    tls.chmod(0o750)
+    reject_store()
+    tls.chmod(0o700)
+    (d/'trial.sh').write_text(t.replace(f'$3=="{os.getuid()}"', '$3=="0"'))
+    reject_store()
+    (d/'trial.sh').write_text(t)
+    tls.rename(d/'real')
+    tls.symlink_to(d/'real')
+    reject_store()
+    print('TLS store permission checks passed')
