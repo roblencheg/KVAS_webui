@@ -1,0 +1,48 @@
+#!/bin/sh
+# Private working directory. Never source files or execute text from the web user.
+set -eu
+umask 077
+app=$1
+state=$2
+uid=$3
+run=$PWD
+snapshot(){
+    KVAS_EDIT_TOKEN=$(cat token) KVAS_PANEL=1 sh "$app/snapshot.sh" > private/page &&
+    chown "$uid" private/page && chmod 400 private/page &&
+    mv -f private/page www/index.html
+}
+snapshot
+exec 3<>wake
+echo ready > private/ready
+while IFS= read -r signal <&3; do
+    [ "$signal" = 1 ] || continue
+    head -c 16460 request > private/input
+    id=$(head -n1 private/input)
+    case "$id" in *[!a-f0-9]*) continue;; esac
+    [ "${#id}" = 32 ] || continue
+    [ "$id" != "$(awk 'NR==1 {print $1}' result)" ] || continue
+    action=$(sed -n '2p' private/input)
+    outcome=ok
+    case "$action" in
+        refresh) ;;
+        apply|restore)
+            mode=review
+            [ "$action" != restore ] || mode=restore
+            tail -n +3 private/input > private/pending
+            if (cd "$run/private" && printf 'APPLY\n' | sh "$app/edit.sh" "$mode" "$state") > private/log 2>&1; then
+                outcome=saved
+            else
+                outcome=failed
+                if grep -q 'List has changed\|Stale snapshot' private/log; then outcome=stale
+                elif grep -q 'No matching restore point' private/log; then outcome=missing
+                elif grep -q 'Previous list restored' private/log; then outcome=reverted
+                elif grep -q 'Invalid, conflicting\|Invalid characters\|Manual review' private/log; then outcome=invalid
+                fi
+            fi ;;
+        *) outcome=invalid ;;
+    esac
+    if ! snapshot; then outcome="${outcome}-snapshot"; fi
+    printf '%s %s\n' "$id" "$outcome" > private/reply
+    chmod 444 private/reply
+    mv -f private/reply result
+done
