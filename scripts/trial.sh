@@ -173,7 +173,9 @@ EXT
             mkdir -m 700 "$tls" || fail 'Cannot create private TLS directory'
             cp ca.pem cert.pem key.pem "$tls/"
         else
-            [ -d "$tls" ] && [ ! -L "$tls" ] && [ "$(stat -c '%u:%a' "$tls")" = "0:700" ] ||
+            # Entware BusyBox may lack stat -c. Require numeric owner and exact mode.
+            [ -d "$tls" ] && [ ! -L "$tls" ] &&
+                ls -ldn "$tls" | awk 'NR==1 {ok=($1=="drwx------" && $3=="0")} END {exit !(NR==1 && ok)}' ||
                 fail 'Expected a root-only TLS directory (0700)'
             for f in ca.pem cert.pem key.pem; do
                 [ -f "$tls/$f" ] && [ ! -L "$tls/$f" ] || fail 'Incomplete TLS store'
