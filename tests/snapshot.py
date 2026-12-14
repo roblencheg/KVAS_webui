@@ -41,8 +41,8 @@ echo '[{"id":"Wireguard2","state":"up","description":"Demo","extra":"PRIVATE_TES
         assert '1.1.8-release_2' in page.inner_text('#version')
         assert 'PRIVATE_TEST_VALUE' not in page.content()
         assert page.inner_text('#vpnName')=='Demo'
-        assert page.inner_text('#vpnStatus')=='Wireguard2 · Подключено'
-        assert 'Включена' in page.inner_text('.grid')
+        assert page.text_content('#iface')=='Wireguard2' and page.text_content('#vpnStatus')=='Подключено'
+        assert 'Включена' in page.text_content('.grid')
         if amount:
             page.screenshot(path=str(work/'desktop.png'))
             page.click('#openList')
@@ -80,6 +80,7 @@ echo '[{"id":"Wireguard2","state":"up","description":"Demo","extra":"PRIVATE_TES
             route.fulfill(content_type='text/html; charset=utf-8',body=html)
     editor.route('https://example.test/**',endpoint)
     editor.goto('https://example.test/')
+    editor.click('#openList')
     editor.fill('#names','https://WWW.Example.com/path\n*.demo.test\n*.demo.test')
     editor.click('#add')
     assert editor.locator('#changes .line').count()==2

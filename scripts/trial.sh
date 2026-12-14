@@ -44,6 +44,9 @@ extra=
 if [ "${3:-}" = edit ]; then
     [ -r "$here/edit.sh" ] || fail 'Missing edit.sh'
     extra="lighttpd-mod-magnet liblua"
+    if [ "${5:-}" = stage ] && opkg list-installed | grep -q '^libpcre2 - 10[.]42-'; then
+        extra="$extra libpcre2"
+    fi
 fi
 feed=${2:-}
 case "$feed" in
@@ -67,7 +70,7 @@ get_https_package() {
             /^Package: / {p=$2; f=h=""}
             /^Filename: / {f=$2; sub(/^\.\//,"",f)}
             tolower($1)=="sha256sum:" {h=tolower($2)}
-            p ~ /^(liblua|lighttpd(-mod-(auth|authn_file|openssl|magnet))?)$/ && f && h {
+            p ~ /^(liblua|libpcre2|lighttpd(-mod-(auth|authn_file|openssl|magnet))?)$/ && f && h {
                 print p, f, h; p=""
             }' > "$tmp/records"
         rm -f "$tmp/index.gz"
@@ -129,7 +132,7 @@ if [ -n "$extra" ] || [ ! -x "$bin" ] || [ ! -f "$mods/mod_auth.so" ] || [ ! -f 
     bin="$tmp/packages/opt/sbin/lighttpd"
     mods="$tmp/packages/opt/lib/lighttpd"
 fi
-"$bin" -v || fail 'Check package dependencies or /tmp execution permissions'
+LD_LIBRARY_PATH="$tmp/packages/opt/lib:/opt/lib" "$bin" -v || fail 'Check package dependencies or /tmp execution permissions'
 if [ -n "$extra" ]; then
     sh "$here/edit.sh" setup "$ip" "$uid"
     KVAS_EDIT_TOKEN=$(cat token)

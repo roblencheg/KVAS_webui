@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as td:
     (d/'kvas').chmod(0o700)
     for f in Path('scripts').glob('*'):
         if f.suffix not in ('.sh','.lua'): continue
-        s=f.read_text().replace('/opt/etc/',td+'/').replace('/opt/bin/kvas',td+'/kvas').replace('/tmp/kvas-webui-service',td+'/run')
+        s=f.read_text().replace('/opt/etc/',td+'/').replace('/opt/bin/kvas-webui',td+'/bin-kvas-webui').replace('/opt/bin/kvas',td+'/kvas').replace('/tmp/kvas-webui-service',td+'/run')
         s=s.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('server.username = "nobody"','')
         s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
         s=s.replace('$3=="0"',f'$3=="{os.getuid()}"').replace('hash=$(openssl passwd -6)','hash=$(echo testpassword1234 | openssl passwd -6 -stdin)')
@@ -50,7 +50,13 @@ with tempfile.TemporaryDirectory() as td:
         service('status')
         cert=(tls/'cert.pem').read_bytes()
         http(code=401,user=False)
+        assert (d/'bin-kvas-webui').is_symlink()
+        http('/kvas-ca.cer',user=False,code=401)
+        der=subprocess.check_output(['curl','-q','--noproxy','*','--cacert',str(tls/'ca.pem'),'-fsS','-u','operator:testpassword1234',url+'/kvas-ca.cer'])
+        assert der==subprocess.check_output(['openssl','x509','-in',str(tls/'ca.pem'),'-outform','DER'])
         page=http()
+        assert re.search(r'data-metrics="[1-9]\d*,[1-9]\d*,',page)
+        service('certificate')
         token=re.search('data-token="([0-9a-f]+)"',page)[1]
         http('/api','status',403,origin='https://other.invalid')
         http('/api','status',401,user=False)
@@ -108,6 +114,7 @@ with tempfile.TemporaryDirectory() as td:
         service('update',True)
         http()
         service('remove')
+        assert not (d/'bin-kvas-webui').is_symlink()
         assert (tls/'cert.pem').read_bytes()==cert and not list((d/'init.d').iterdir())
         print('Service tests OK')
     finally:

@@ -9,6 +9,7 @@ state=$base/state
 app=$base/current
 tls=/opt/etc/kvas-webui-tls
 run=/tmp/kvas-webui-service
+cli=/opt/bin/kvas-webui
 init=/opt/etc/init.d/S99kvaswebui
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die 'Run from Entware root shell'
@@ -71,6 +72,8 @@ start(){
     (
         cd "$run"
         trap '' HUP
+        openssl x509 -in "$tls/ca.pem" -outform DER -out www/kvas-ca.cer
+        chmod 444 www/kvas-ca.cer
         printf 'https://%s:8787\n' "$ip" > origin
         echo "$login" > login
         openssl rand -hex 24 > token
@@ -104,7 +107,7 @@ server.max-keep-alive-idle = 3
 server.max-request-size = 24
 server.errorlog = "/dev/null"
 index-file.names = ("index.html")
-mimetype.assign = (".html" => "text/html; charset=utf-8")
+mimetype.assign = (".cer" => "application/pkix-cert", ".html" => "text/html; charset=utf-8")
 ssl.engine = "enable"
 ssl.pemfile = "$tls/cert.pem"
 ssl.privkey = "$tls/key.pem"
@@ -153,7 +156,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.3.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.4.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -186,15 +189,41 @@ case "$cmd" in
             grep -E '^(VmRSS|RssAnon):' "/proc/$pid/status"
             awk '{print "CPU ticks:",$14+$15}' "/proc/$pid/stat"
         done ;;
+    certificate|diagnose)
+        openssl x509 -in "$tls/ca.pem" -noout -subject -dates -sha256 -fingerprint
+        if [ "$cmd" = diagnose ]; then
+            openssl version
+            opkg list-installed | grep -E '^(libopenssl|libpcre2|kvas) ' || :
+            if alive web; then
+                awk '/libssl|libcrypto|libpcre/{print $NF}' "/proc/$pid/maps" | sort -u
+            fi
+            sh "$app/service.sh" status
+        fi ;;
     password) credentials; stop; start ;;
     remove)
         stop
         if [ -f "$init" ]; then grep -qx '# KVAS-WebUI managed' "$init" || die 'Unrelated init file'; rm "$init"; fi
+        if [ "$(readlink "$cli" || :)" = "$init" ]; then rm "$cli"; fi
         rm -rf "$base/current" "$base/previous"
         rm -f "$state/users"
         echo "Service removed. TLS and recovery data retained in $tls and $state" ;;
     install|update)
         here=$(cd "$(dirname "$0")" && pwd)
+        if [ "$here" = "$app" ]; then
+            [ "$cmd" = update ] || die 'Use update'
+            digest=${2:-}
+            case "$digest" in *[!0-9a-fA-F]*) die 'Invalid hash';; esac
+            [ "${#digest}" = 64 ] || die 'Usage: kvas-webui update SHA256 (see README)'
+            installer=$(mktemp /tmp/kvas-install.XXXXXX)
+            trap 'rm -f "$installer"' EXIT
+            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/main/install.sh -o "$installer"
+            echo "$digest  $installer" | sha256sum -c -
+            sh "$installer" update
+            exit
+        fi
+        if [ -e "$cli" ] || [ -L "$cli" ]; then
+            [ "$(readlink "$cli" || :)" = "$init" ] || die 'Unrelated CLI file'
+        fi
         [ -d /opt/etc/init.d ] || die 'Entware init.d is missing'
         if [ "$cmd" = install ]; then
             ip=${2:-192.168.1.1}
@@ -233,6 +262,7 @@ case "$cmd" in
             printf '%s\n' '#!/bin/sh' '# KVAS-WebUI managed' 'exec /bin/sh /opt/etc/kvas-webui/current/service.sh "$@"' > "$base/init"
             chmod 755 "$base/init"
             mv "$base/init" "$init"
-        fi ;;
-    *) die 'Use install, update, status, start, stop, restart, password or remove' ;;
+        fi
+        [ -L "$cli" ] || ln -s "$init" "$cli" ;;
+    *) die 'Use install, update SHA256, certificate, diagnose, status, start, stop, restart, password or remove' ;;
 esac

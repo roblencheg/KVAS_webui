@@ -29,6 +29,8 @@ for candidate in dump octal; do
     encoder=
 done
 [ -n "$encoder" ] || fail 'No compatible hexdump or od -b -v'
+metrics=${KVAS_METRICS:-0,0,0,0}
+case "$metrics" in *[!0-9,]*) fail 'Invalid metrics';; esac
 panel=0
 [ "${KVAS_PANEL:-}" != 1 ] || panel=1
 token=${KVAS_EDIT_TOKEN:-}
@@ -95,96 +97,117 @@ cat <<'HTML'
 <title>KVAS WebUI · Снимок</title>
 <style>
 *{box-sizing:border-box}
-:root{--bg:#f4f6f4;--card:white;--ink:#19241f;--soft:#64716b;--line:#e3e8e5;--accent:#c0f678;--ok:#14784e;--mint:#e6f7ed;--nav:#13211e}
-.dark{--bg:#101715;--card:#1c2623;--ink:#eff6f1;--soft:#a1b3ac;--line:#32413b;--mint:#223f30;--ok:#91ecac;color-scheme:dark}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
-button,input,select,textarea,.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-width:0}
-button,.btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:550;transition:.15s}
-button:hover,.btn:hover{filter:brightness(.94);box-shadow:0 0 0 2px #82998d30}
-svg{width:20px;height:20px;flex:none;vertical-align:middle}
-aside{position:fixed;inset:0 auto 0 0;width:234px;background:var(--nav);padding:31px 16px 22px;color:#adc0b9;display:flex;flex-direction:column;overflow:auto;z-index:3}
-.brand{display:flex;align-items:center;gap:10px;margin:0 12px 46px;color:white;font-size:24px;font-weight:750;letter-spacing:-1px}
-.brand svg{width:36px;height:36px}
-.brand small{font-size:11px;letter-spacing:0;color:var(--accent);margin-left:-3px}
-nav button,aside>button{background:none;border:none;color:inherit;width:100%;justify-content:start;padding:13px 15px;gap:10px;margin:2px 0;font-weight:500;font-size:14px}
-nav button:hover,aside>button:hover{background:#ffffff10}
-nav .active,.primary{background:var(--accent);color:#14251b;border-color:transparent;font-weight:600}
-nav .active:hover{background:var(--accent)}
-hr{border:0;border-top:1px solid #ffffff21;margin:19px 10px}
-footer{margin-top:auto;padding:25px 13px 0;font-size:12px;color:#98aba4}
-main{margin-left:234px;padding:32px clamp(22px,4vw,74px) 60px}
-article{max-width:1180px;margin:auto}
-header,.row,.between,.actions{display:flex;align-items:center;gap:12px}
-header,.between{justify-content:space-between}
-header{margin-bottom:26px}
+:root{--bg:#f2f5f8;--card:#fff;--nav:#f9fafb;--ink:#273749;--soft:#5c6c7a;--line:#d1dbe2;--blue:#0079b0;--ok:#007a51;--select:#e1f0fa;--input:#fff;--side:clamp(238px,15.4vw,296px);--top:clamp(62px,3.86vw,74px);--gap:clamp(18px,1.4vw,27px)}
+.dark{--bg:#1b2433;--card:#1b2433;--nav:#181e2a;--ink:#c8cdd5;--soft:#a2aab6;--line:#495464;--blue:#0ca2dd;--ok:#23c18c;--select:#2c3e59;--input:#161f2e;color-scheme:dark}
+body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.45 Roboto,"Segoe UI",Arial,sans-serif}
+button,input,textarea,.btn{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:4px;padding:9px 14px;min-width:0}
+button,.btn,a{cursor:pointer;color:var(--blue);font-weight:500}
+button,.btn,.row,.between,.actions,.group,header,.brand{display:flex;align-items:center;gap:12px}
+button,.btn{justify-content:center;font-size:15px;border-color:var(--blue);text-decoration:none}
+button:hover,.btn:hover{background:var(--select)}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.primary,.primary:hover{background:#007faf;color:white}
+.primary:hover{filter:brightness(1.1)}
+svg{width:21px;height:21px;flex:none;vertical-align:middle}
 h1,h2,h3,p{margin:0}
-h1{font-size:30px;letter-spacing:-1px}
-h2{font-size:20px;letter-spacing:-.5px}
-p,small,.muted{color:var(--soft);font-size:14px}
-.demo,.badge{border-radius:30px;display:inline-flex;gap:7px;align-items:center;font-size:12px;font-weight:600;padding:6px 11px;background:var(--mint);color:var(--ok)}
-.demo{background:#fceecf;color:#825710}
-.icon{padding:10px}
-.hero{isolation:isolate;position:relative;background:linear-gradient(110deg,#15392f,#15533e);border-radius:20px;padding:28px 32px;color:white;overflow:hidden}
-.hero>svg{position:absolute;inset:0 0 0 auto;width:68%;height:100%;z-index:-1}
-.hero .row{color:#c1e0d5;font-size:14px;gap:9px}
-.dot{width:8px;height:8px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 5px #bafb7319;margin:0 5px}
-.hero h2{font-size:30px;margin:9px 0 4px;letter-spacing:-1px}
-.hero p{color:#c6dfd7}
-.hero button{margin-top:23px}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}
-.grid button{padding:20px;display:block;text-align:left;border-radius:16px;font-weight:400}
-.grid strong{display:block;font-size:20px;letter-spacing:-.5px;margin:14px 0 3px}
-.tile{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;color:#25805a;background:#dff6e9}
-.grid button:nth-child(2) .tile{background:#e8eeff;color:#4264d0}
-.grid button:nth-child(3) .tile{background:#f1eaff;color:#8050cf}
-.panel{background:var(--card);border-radius:17px;border:1px solid var(--line);padding:22px 24px;margin-bottom:18px}
-.panel>h2{margin-bottom:10px}
-.line{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.line:last-child{border:none;padding-bottom:0}
-.line b{font-weight:550;min-width:0}
-.text{border:none;background:transparent;padding:7px;color:var(--soft)}
-.count{font-size:13px;color:var(--soft);background:var(--bg);border-radius:7px;padding:3px 8px}
-.mark{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;font-weight:bold;font-size:16px;background:#315d55;color:white}
-.actions{flex-wrap:wrap;margin:16px 0}
-input,textarea{width:100%}
-textarea{resize:vertical}
-label{display:block;margin:14px 0 6px}
-dialog{width:min(460px,94vw);border:none;border-radius:18px;background:var(--card);color:var(--ink);padding:25px}
-dialog::backdrop{background:#051c1766;backdrop-filter:blur(3px)}
-dialog p{margin:12px 0;overflow-wrap:anywhere}
-dialog .actions{justify-content:end;margin-bottom:0}
-.error{color:#d54838}
-#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#222d27;color:white;padding:13px 22px;border-radius:12px;z-index:5;width:max-content;max-width:92%}
+h1,h2,.caption{font-size:18px;font-weight:650;letter-spacing:.55px;text-transform:uppercase}
+p,small,.muted,#time,.count,.badge{font-size:14px;color:var(--soft)}
+header,.between{justify-content:space-between}
+header{position:fixed;inset:0 0 auto;height:var(--top);z-index:5;padding:0 var(--gap);background:var(--card);box-shadow:0 5px 10px #0003}
+.brand{color:var(--blue);font-size:24px;letter-spacing:1px;gap:10px}
+.brand svg{width:111px;height:21px}
+.brand span{font-size:21px;letter-spacing:1px;color:var(--ink);font-weight:300}
+.text,header button,nav button,#fold{border:0;padding:7px}
+header button svg{width:23px;height:23px;stroke-width:2.3}
+aside{position:fixed;inset:var(--top) auto 0 0;background:var(--nav);width:var(--side);display:flex;flex-direction:column;z-index:4;border-right:1px solid var(--select)}
+nav{overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:#405471 transparent}
+.group{font-size:13px;font-weight:700;text-transform:uppercase;color:var(--blue);padding:16px var(--gap) 13px}
+.group svg{width:23px;height:23px;stroke-width:2.3}
+nav button,nav a{display:flex;align-items:center;justify-content:start;text-align:left;width:100%;font-weight:400;font-size:16px;border-radius:0;padding:9px var(--gap);color:inherit;text-decoration:none}
+nav button.active,nav a:hover{background:var(--select)}
+nav a{gap:10px;color:var(--blue)}
+footer{font-size:13px;color:var(--soft);padding:18px var(--gap)}
+#fold{padding:22px var(--gap);border-top:1px solid var(--select);justify-content:start;font-size:17px}
+#fold svg{transform:rotate(180deg)}
+main{margin-left:var(--side);padding:calc(var(--top) + var(--gap)) var(--gap) 44px}
 #menu,#shade{display:none}
-@media(max-width:1040px){
-aside{display:none}aside.open{display:flex}aside.open+#shade{display:block;position:fixed;inset:0;background:#0006;z-index:2}main{margin:0}#menu{display:flex}}
-@media(max-width:720px){
-main{padding:16px 14px 35px}header{margin-bottom:16px}h1{font-size:21px}.row,.between,header{gap:8px}
-.demo{font-size:11px;padding:5px 8px}.icon{padding:8px}.hero{padding:22px}.hero h2{font-size:25px}.hero>svg{opacity:.38;width:80%}
-.grid{grid-template-columns:1fr;gap:8px;margin:12px 0}.grid button{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 14px;gap:0 5px}.grid .between{display:contents}.grid .tile{grid-row:1/3;grid-column:2}.grid .between>svg{display:none}.grid strong{margin:0;font-size:16px}.panel{padding:16px 14px}h2{font-size:17px}.wide{display:none}.line{font-size:14px}.actions{gap:6px}.actions button{padding:9px}.line select{max-width:49%}}
-@media(max-width:420px){.demo{font-size:0;gap:0}.demo:after{content:"Демо";font-size:11px}}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);margin-bottom:var(--gap)}
+.panel,dialog{border:1px solid var(--line);border-radius:9px;background:var(--card);color:inherit;min-width:0;padding:var(--gap);overflow-wrap:anywhere}
+.panel+.panel{margin-top:var(--gap)}
+.grid .panel{margin:0;display:flex;flex-direction:column}
+.panel>h2,.panel>.between:first-child{margin-bottom:19px}
+.grid .between h2{font-size:18px}
+.grid .between:first-child button{color:var(--soft)}
+.grid .between:first-child{margin-bottom:22px}
+.summary{display:flex;align-items:center;gap:20px;margin-bottom:16px}
+.summary svg{width:36px;height:36px;color:var(--blue)}
+.summary strong{font-size:18px;font-weight:500}
+.line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--select);min-width:0}
+.line:last-child{border:0}
+.line b{font-weight:500;text-align:right;min-width:0}
+#list b{text-align:left}
+.line>span:first-child,.metrics label{color:var(--soft);font-size:15px}
+.tag{display:inline-flex;align-items:center;gap:8px;padding:4px 11px;font-size:12px;text-transform:uppercase;background:var(--select);border-radius:4px;letter-spacing:.2px;color:var(--soft)}
+.tag.ok{background:#75a09832;color:var(--ok)}
+.tag:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.metrics{display:flex;flex-wrap:wrap;justify-content:space-between;gap:14px;margin-top:auto;padding-top:17px}
+.metrics>div{display:grid;gap:4px}
+.metrics b{font-size:16px;font-weight:400}
+#time{margin-right:10px}
+.meter{display:flex;overflow:hidden;border-radius:3px;background:var(--select);height:15px;gap:1px;margin:15px 0 3px}
+.meter i{background:#62a4db}
+.meter i:nth-child(2){background:#22b18c}
+.meter i:nth-child(3){background:#c4ce78}
+.meter i:nth-child(4){background:#b491cf}
+#breakdown{height:34px;margin:15px 0}
+.legend{display:flex;gap:12px 22px;flex-wrap:wrap;font-size:14px;color:var(--soft)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+#total{font-size:28px;font-weight:400;margin-right:7px}
+#domains .between,#domains>.between>.row,.actions{flex-wrap:wrap}
+#domains .line .row{flex-shrink:0}
+#domains .line .text{color:var(--soft)}
+#domains .line .text:hover{color:#ed795e}
+input,textarea{width:100%;background:var(--input);border-radius:4px}
+input{margin-top:8px}
+textarea{display:block;resize:vertical;margin-top:8px;min-height:84px}
+#editor{padding:14px 0 20px;border-bottom:1px solid var(--line);margin:0 0 12px}
+.actions{margin:16px 0}
+#details button,#restore{margin-top:18px}
+#details a{display:inline-flex;margin:18px 16px 0 0}
+#hint{margin-top:18px}
+dialog{width:min(490px,94vw);color:var(--ink);background:var(--card)}
+dialog::backdrop{background:#071525a6}
+dialog p{margin:14px 0}
+dialog .actions{justify-content:end;margin-bottom:0}
+#review{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--select);padding:14px}
+#toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#26394e;color:white;padding:14px 22px;border-radius:5px;z-index:6;width:max-content;max-width:92vw}
+@media(min-width:1041px){.folded aside{display:none}.folded main{margin-left:0}.folded #menu{display:flex}}
+@media(max-width:1040px){aside{display:none}aside.open{display:flex}aside.open+#shade{display:block;position:fixed;inset:0;background:#0006;z-index:3}main{margin:0}#menu{display:flex}}
+@media(max-width:790px){.grid{grid-template-columns:1fr}#time{display:none}.panel{padding:16px}.grid .between:first-child{margin-bottom:10px}.brand svg{width:86px}.brand span{font-size:15px}.row,header,.brand{gap:6px}.panel h2,.grid .between h2{font-size:16px}}
+@media(max-width:580px){:root{--gap:13px;--top:56px}body{font-size:15px}.wide,.brand span,#list small{display:none}#domains .actions button{width:100%}.metrics label{font-size:13px}#details .line{flex-wrap:wrap}.summary{gap:12px}.tag{font-size:11px;padding:4px 7px}#list .line{gap:2px}.grid .line{flex-wrap:wrap}.grid .line b{text-align:left}.metrics{gap:10px}.badge{font-size:12px}}
 [hidden]{display:none!important}
-input{margin-top:14px}.hero h2,.line{overflow-wrap:anywhere}
-#details b{text-align:right}#details button,#more{margin-top:16px}
-#time{margin-top:6px;font-size:13px}
-@media(max-width:600px){#export{padding:8px;font-size:12px}.count{white-space:nowrap}#domains h2{font-size:15px}#domains>.between{flex-wrap:wrap}.hero>svg{opacity:.16}}
-#editor{margin-top:16px;padding:14px;background:var(--bg);border-radius:12px}
-#names{min-height:74px}#notice{margin-top:10px}button:disabled{opacity:.5;cursor:default}
-#list .row{flex-shrink:0}#list .text{padding:6px}
-@media(max-width:600px){#list small{display:none}#editor .actions{align-items:stretch;flex-direction:column}}
-#review{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:14px;border-radius:10px}
-#refresh{font-size:13px;padding:8px 11px}
-#toast{max-width:92vw}
-@media(max-width:480px){header{flex-wrap:wrap}#refresh{padding:7px}}
 </style>
 HTML
-printf '<div hidden id="snapshot" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
+printf '<div hidden id="snapshot" data-metrics="%s" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$metrics" "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
-<aside><div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#c0f678"/><path d="M9 8h5v20H9zm6 10L22 8h6l-7 10 7 10h-6z" fill="#13211e"/></svg>KVAS <small>WebUI</small></div><nav></nav><footer>WebUI 0.2.3<br>Только чтение</footer></aside>
+<header><div class="row"><button id="menu" aria-label="Меню"></button><div class="brand"><svg role="img" aria-label="KVAS" viewBox="0 0 111 21" fill="currentColor"><path d="M0 1h4v8h5L20 1h7L14 11l13 9h-7L9 13H4v7H0zM26 1h5l10 15L51 1h5L43 20h-4zM50 20L64 1h4l14 19h-5L66 5l-6 8h10l3 4H57l-2 3zM85 1h25v4H86v4h21l4 3v5l-4 3H82v-4h25v-4H86l-4-3V4z"/></svg><span>WEB UI</span></div></div><div class="row"><span id="time"></span><span class="badge">Снимок</span><button id="find" aria-label="Поиск по списку" title="Поиск по списку"></button><button id="theme" aria-label="Сменить тему" title="Сменить тему"></button><button id="options" aria-label="Настройки" title="Настройки"></button></div></header>
+<aside><nav></nav><footer>WebUI 0.4.0 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
 <div id="shade"></div>
-<main><article><header><div class="row"><button id="menu" aria-label="Меню"></button><h1>Обзор</h1></div><div class="row"><span class="badge">Снимок</span><button id="theme" aria-label="Сменить тему"></button></div></header>
-<div id="overview"><section class="hero"><div class="row" id="version"></div><h2 id="vpnName"></h2><p id="vpnStatus"></p><p id="time"></p><button class="primary" id="openList">Открыть список</button></section>
-<div class="grid"></div></div>
+<main><article><h1 hidden>Системный монитор</h1>
+<div id="overview" class="grid">
+<section class="panel"><div class="between"><h2>VPN-соединение</h2><button class="text" data-page="2" aria-label="Подробнее о VPN"></button></div>
+<div class="summary"><span id="vpnIcon"></span><div><strong id="vpnName"></strong><br><span class="tag" id="vpnStatus"></span></div></div>
+<div class="metrics"><div><label>Интерфейс</label><b id="iface"></b></div><div><label>Версия КВАС</label><b id="version"></b></div><div><label>Снимок</label><b id="stamp"></b></div></div></section>
+<section class="panel"><div class="between"><h2>Службы</h2><button class="text" data-page="5" aria-label="Диагностика"></button></div><div id="services"></div></section>
+<section class="panel"><div class="between"><h2>Список КВАС</h2><button class="text" id="openList" aria-label="Открыть список"></button></div>
+<div><b id="total"></b> <span class="muted">Всего записей</span></div>
+<div class="meter" id="breakdown"></div><div class="legend" id="legend"></div>
+<div class="actions"><button id="manage" data-page="1">Открыть список</button></div></section>
+<section class="panel"><div class="between"><h2>Система</h2><button class="text" data-page="5" aria-label="Показать ресурсы"></button></div>
+<div class="between"><span>Память роутера</span><span id="ram"></span></div><div class="meter"><i id="usage"></i></div>
+<div class="metrics" id="processes"></div><div class="line"><span>Панель КВАС</span><b id="serviceState">Снимок</b></div></section>
+</div>
 <section class="panel" id="domains"><div class="between"><div class="row"><h2>Список КВАС</h2><span class="count"></span></div><button id="export">Экспорт TXT</button></div>
 <div id="editor" hidden>
 <label for="names">Домены, маски или ссылки — по одному в строке</label>
@@ -216,93 +239,117 @@ const icons={
  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1'
 };
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[k]+'"/></svg>';
-const pages=['Обзор','Домены','VPN','Блокировка рекламы','DNS','Диагностика','Настройки'];
-const keys=['home','globe','vpn','shield','dns','pulse','settings'];
-function waves(){
- let paths='';
- for(let i=0;i<38;i++){
- const y=104+i*4;
- paths+='<path d="M0 '+y+' C150 '+(y+120)+' 240 '+(y-171+i*3)+' 408 '+(y-54+i*2)+' S594 '+(y-105)+' 750 '+(y-145)+'" opacity="'+(.82-i*.016)+'"/>';
- }
- return '<svg viewBox="0 0 700 230" preserveAspectRatio="none" fill="none" stroke="url(#wave)" stroke-width="1.15"><defs><linearGradient id="wave"><stop stop-color="#aaf470" stop-opacity="0"/><stop offset=".6" stop-color="#b4fa83"/><stop offset="1" stop-color="#72dfaf"/></linearGradient></defs>'+paths+'</svg>';
-}
-$('.hero').insertAdjacentHTML('afterbegin',waves());
-const el=$('#snapshot'), info=el.dataset;
+const el=$('#snapshot'),info=el.dataset;
+const live=info.panel==='1'&&!!info.token&&location.protocol==='https:';
+const entries=decode(el.textContent).split(/\r?\n/).map(s=>s.split('#')[0].trim()).filter(Boolean);
+el.remove();$('#export').disabled=!entries.length;
 function decode(hex){
  const bytes=new Uint8Array(hex.length/2);
  for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(hex.slice(2*i,2*i+2),16);
  return new TextDecoder().decode(bytes);
 }
-$('#version').textContent='KVAS · '+(decode(info.version)||'версия неизвестна');
-$('#time').textContent=new Date(info.time).toLocaleString('ru-RU')+' · время браузера';
-const mem=info.memory.split('/').map(v=>Math.round(Number(v)/1024));
+function make(tag,text,cls){
+ const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;
+}
 function theme(dark){
  document.body.classList.toggle('dark',dark);
  $('#theme').innerHTML=icon(dark?'sun':'moon');
 }
-theme(matchMedia('(prefers-color-scheme:dark)').matches);
-$('#theme').onclick=()=>theme(!document.body.classList.contains('dark'));
+let dark=true;
+try{dark=localStorage.getItem('kvas-theme')!=='light'}catch{}
+theme(dark);
+$('#theme').onclick=()=>{dark=!dark;theme(dark);try{localStorage.setItem('kvas-theme',dark?'dark':'light')}catch{}};
+$('#version').textContent=decode(info.version)||'Нет данных';
+const stamp=new Date(info.time);
+$('#time').textContent='Снимок · '+stamp.toLocaleString('ru-RU');
+$('#stamp').textContent=stamp.toLocaleTimeString('ru-RU');
+const mem=info.memory.split('/').map(v=>Math.round(Number(v)/1024));
+const ram=mem.length===2?mem[0]+' из '+mem[1]+' МиБ':'Нет данных';
+$('#ram').textContent=mem.length===2?'Доступно '+ram:ram;
+$('#usage').style.width=mem[1]?Math.max(0,Math.min(100,100-100*mem[0]/mem[1]))+'%':'0%';
 const vpn=decode(info.title)||info.iface||'Нет данных';
 const status=({up:'Подключено',down:'Отключено',process:'Процесс запущен'})[info.state]||'Статус неизвестен';
 const processState=i=>({'1':'Запущен','0':'Не найден'})[info.services[i]]||'Нет данных';
 const ad=({on:'Включена',off:'Выключена',missing:'Нет файла правил'})[info.ads]||'Нет данных';
-$('#vpnName').textContent=vpn;
-$('#vpnStatus').textContent=[info.iface,status].filter(Boolean).join(' · ');
-const ram=mem.length===2?mem[0]+' из '+mem[1]+' МиБ':'Нет данных';
+$('#vpnName').textContent=vpn;$('#iface').textContent=info.iface||'Нет данных';
+$('#vpnStatus').textContent=status;$('#vpnStatus').classList.toggle('ok',['up','process'].includes(info.state));
+$('#vpnIcon').innerHTML=icon('vpn');
+const metrics=info.metrics.split(',').map(Number);
+const rss=n=>n>0?(n/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'Нет данных';
+const health=live&&metrics[0]&&metrics[1]?'Оба процесса запущены':live?'Нет данных':'Снимок';
+$('#serviceState').textContent=health;
+for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.4.0']]:[['WebUI','0.4.0']]){
+ const item=make('div','');item.append(make('label',label),make('b',value));$('#processes').append(item);
+}
 const details={
  2:[['Соединение',vpn],['Интерфейс',info.iface||'Нет данных'],['Состояние',status],...(info.iface==='shadowsocks'?[['ss-redir',processState(2)]]:[])],
  3:[['Список рекламы в dnsmasq',ad],['Процесс dnsmasq',processState(0)]],
  4:[['dnscrypt-proxy',processState(1)],['dnsmasq',processState(0)]],
- 5:[['Доступно памяти',ram],['Версия',decode(info.version)||'Нет данных'],['Снимок',$('#time').textContent]],
- 6:[['Режим','Только чтение']]
+ 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.4.0'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
+ 6:[['Режим','Только чтение'],['Версия WebUI','0.4.0']]
 };
-const items=[[2,'Интерфейс VPN',status],[4,'DNSCrypt Proxy',processState(1)],[3,'Блокировка рекламы',ad]];
-for(const [i,title,value] of items){
- const button=document.createElement('button');
- button.innerHTML='<span class="between"><span class="tile">'+icon(keys[i])+'</span>'+icon('arrow')+'</span><strong></strong><span class="muted"></span>';
- button.querySelector('strong').textContent=value;
- button.querySelector('.muted').textContent=title;
- button.onclick=()=>go(i);
- $('.grid').append(button);
+for(const [i,title,value,ok] of [[4,'DNSCrypt Proxy',processState(1),info.services[1]==='1'],[4,'DNSMasq',processState(0),info.services[0]==='1'],[3,'Блокировка рекламы',ad,info.ads==='on']]){
+ const row=make('div','','line'),button=make('button',title,'text');
+ button.onclick=()=>go(i);row.append(button,make('b',value,'tag'+(ok?' ok':'')));$('#services').append(row);
 }
-function menu(open){$('aside').classList.toggle('open',open)}
-$('#menu').innerHTML=icon('menu');
-$('#menu').onclick=()=>menu(true);$('#shade').onclick=()=>menu(false);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)});
-pages.forEach((name,i)=>{
- const button=document.createElement('button');
- button.innerHTML=icon(keys[i]);button.append(name);button.onclick=()=>go(i);
- if(i===5)$('nav').append(document.createElement('hr'));
- $('nav').append(button);
+const groups=[['Домены','#62a4db'],['Маски','#22b18c'],['IP и сети','#c4ce78'],['Другие','#b491cf']];
+const kindOf=v=>v.includes('*')?1:/^[\d.\/-]+$/.test(v)?2:/^[a-z\d.-]+$/i.test(v)?0:3;
+const counts=[0,0,0,0];
+for(const v of entries)counts[kindOf(v)]++;
+$('#total').textContent=entries.length;
+groups.forEach(([label,color],i)=>{
+ const seg=make('i','');seg.style.background=color;seg.style.flex=counts[i];seg.hidden=!counts[i];$('#breakdown').append(seg);
+ if(i===3&&!counts[i])return;
+ const item=make('span',''),marker=make('i','');marker.style.background=color;item.append(marker,label+' · '+counts[i]);$('#legend').append(item);
 });
-const live=info.panel==='1' && !!info.token && location.protocol==='https:';
+function menu(open){$('aside').classList.toggle('open',open)}
+$('#menu').innerHTML=icon('menu');$('#fold').insertAdjacentHTML('afterbegin',icon('arrow'));
+$('#menu').onclick=()=>{document.body.classList.remove('folded');menu(true)};
+$('#fold').onclick=()=>{menu(false);document.body.classList.toggle('folded',innerWidth>1040)};
+$('#shade').onclick=()=>menu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)});
+const pages=['Системный монитор','Список КВАС','VPN-соединение','Блокировка рекламы','DNS','Диагностика','Настройки панели'];
+const menuGroups=[['Статус','home',[0,5]],['Интернет','globe',[2,4]],['Сетевые правила','shield',[1,3]],['Управление','settings',[6]]];
+menuGroups.forEach(([name,key,ids])=>{
+ const group=make('div','','group');group.innerHTML=icon(key);group.append(name);$('nav').append(group);
+ for(const i of ids){const b=make('button',pages[i]);b.dataset.page=i;$('nav').append(b)}
+});
+if(live){
+ const back=make('a','Интерфейс Keenetic ↗');back.href='https://'+location.hostname+'/';back.rel='noopener noreferrer';back.target='_blank';$('nav').append(back);
+}
+document.querySelectorAll('[data-page]').forEach(b=>{
+ if(!b.textContent)b.innerHTML=icon('arrow');
+ b.onclick=()=>go(Number(b.dataset.page));
+});
+$('#options').innerHTML=icon('settings');$('#options').onclick=()=>go(6);
+$('#find').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
+$('#openList').innerHTML=icon('arrow');
+$('#find').onclick=$('#openList').onclick=()=>{go(1);$('input').focus()};
 function go(i){
  $('#recovery').hidden=!live||i!==6;
  menu(false);
- document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',i===j));
- $('h1').textContent=pages[i];
- $('#overview').hidden=i!==0; $('#domains').hidden=i>1;
- const box=$('#details');box.hidden=i<2;box.replaceChildren();
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',Number(b.dataset.page)===i));
+ $('#overview').hidden=i!==0;$('#domains').hidden=i!==1;
+ const box=$('#details');box.hidden=i<2;box.replaceChildren(make('h2',pages[i]));
  for(const [key,value] of details[i]||[]){
-  const row=document.createElement('div'),label=document.createElement('span'),b=document.createElement('b');
-  row.className='line between';label.textContent=key;b.textContent=value;
-  row.append(label,b);box.append(row);
+  const row=make('div','','line');row.append(make('span',key),make('b',value));box.append(row);
  }
  if(i===6){
-  const button=document.createElement('button');button.textContent='Сменить тему';
-  button.onclick=$('#theme').onclick;box.append(button);
+  const b=make('button','Сменить тему');b.onclick=$('#theme').onclick;box.append(b);
+  if(live){
+   const ca=make('a','Скачать сертификат центра (.cer)','btn');
+   ca.href='/kvas-ca.cer';ca.download='kvas-ca.cer';box.append(ca);
+   box.append(make('p','Перед установкой сравни SHA-256 с результатом kvas-webui certificate в SSH.'));
+  }
  }
  scrollTo(0,0);
 }
-$('#openList').onclick=()=>{go(1);$('input').focus()};
 $('#export').onclick=()=>{
  const link=document.createElement('a');
  link.href=URL.createObjectURL(new Blob([entries.join('\n')+'\n'],{type:'text/plain'}));
  link.download='kvas-hosts.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 go(0);
-const entries=decode(el.textContent).split(/\r?\n/).map(s=>s.split('#')[0].trim()).filter(Boolean);
-el.remove();$('#export').disabled=!entries.length;
 const delta=new Map();
 const editor=!!info.token && location.protocol==='https:';
 function domain(raw){
@@ -332,7 +379,7 @@ function plan(){
 }
 if(editor){
  $('#editor').hidden=false;
- $('footer').textContent='WebUI 0.2.3 · Правки через SSH';
+ $('footer').textContent='WebUI 0.4.0 · Правки через SSH';
  details[6][0][1]='Подтверждение в SSH';
  $('#add').onclick=()=>{
   const raw=$('#names').value.split(/\r?\n/).filter(s=>s.trim());
@@ -384,15 +431,16 @@ function search(){
 }
 $('input').oninput=search;$('#more').onclick=()=>{limit+=40;draw()};search();
 if(live){
- $('footer').textContent='WebUI 0.3.0 · Локальная панель';
+ $('footer').textContent='WebUI 0.4.0 · Локальная панель';
  details[6][0][1]='Правки в браузере';
  details[6].push(['Восстановление','Одна предыдущая версия списка']);
- $('#hint').textContent='Данные обновляются по кнопке. Состояние интерфейса не гарантирует прохождение трафика.';
+ $('#hint').textContent='Данные на момент снимка. Нажми «Обновить» для нового замера. Состояние интерфейса не гарантирует прохождение трафика.';
  $('#send').textContent='Проверить и применить';
  $('#notice').textContent='До 50 правок за раз. Перед записью ты увидишь весь план.';
  const dialog=$('#confirm'),accept=$('#accept'),cancel=$('#cancel'),title=$('#caption'),message=$('#message'),review=$('#review');
  const refresh=document.createElement('button');
- refresh.textContent='Обновить';refresh.id='refresh';
+ refresh.id='refresh';refresh.title='Обновить снимок';refresh.setAttribute('aria-label','Обновить снимок');
+ refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg><span class="wide">Обновить</span>';
  $('.badge').replaceWith(refresh);
  let busy=false;
  dialog.oncancel=e=>{if(busy)e.preventDefault()};

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "КВАС — переход из Keenetic",
+  "description": "Добавляет ссылку на локальную панель KVAS WebUI в интерфейс домашнего роутера.",
+  "version": "0.4.0",
+  "content_scripts": [{
+    "matches": ["*://192.168.1.1/*", "*://my.keenetic.net/*"],
+    "js": ["launcher.js"],
+    "run_at": "document_idle"
+  }]
+}

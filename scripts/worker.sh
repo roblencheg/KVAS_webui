@@ -6,8 +6,16 @@ app=$1
 state=$2
 uid=$3
 run=$PWD
+memory(){
+    if read -r pid born 2>/dev/null < "private/$1.pid" && [ -r "/proc/$pid/status" ]; then
+        awk '/^VmRSS:/{r=$2}/^RssAnon:/{a=$2}END{print r+0,a+0}' "/proc/$pid/status"
+    else
+        echo 0 0
+    fi
+}
 snapshot(){
-    KVAS_EDIT_TOKEN=$(cat token) KVAS_PANEL=1 sh "$app/snapshot.sh" > private/page &&
+    set -- $(memory web) $(memory worker)
+    KVAS_METRICS="$1,$3,$2,$4" KVAS_EDIT_TOKEN=$(cat token) KVAS_PANEL=1 sh "$app/snapshot.sh" > private/page &&
     chown "$uid" private/page && chmod 400 private/page &&
     mv -f private/page www/index.html
 }
