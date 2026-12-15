@@ -31,7 +31,13 @@ alive(){
 remember(){
     awk 'NF>=22{print $1,$22}' "/proc/$2/stat" > "$run/private/$1.pid"
 }
+menu_start(){
+    if [ -f "$state/menu.sha256" ]; then
+        sh "$app/menu.sh" start || echo 'Menu skipped. WebUI remains available.' >&2
+    fi
+}
 stop(){
+    if [ -f "$app/menu.sh" ] && [ -d /tmp/kvas-menu ]; then sh "$app/menu.sh" stop; fi
     [ -e "$run" ] || return 0
     safe_run
     for name in web worker; do
@@ -156,7 +162,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.4.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.5.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -177,9 +183,14 @@ managed(){
 cmd=${1:-status}
 if [ "$cmd" != install ]; then managed; fi
 case "$cmd" in
-    start) trap 'stop' EXIT; start; trap - EXIT ;;
+    menu)
+        case "${2:-status}" in
+            status|enable|disable) sh "$app/menu.sh" "${2:-status}" ;;
+            *) die 'Use menu enable|disable|status' ;;
+        esac ;;
+    start) trap 'stop' EXIT; start; trap - EXIT; menu_start ;;
     stop) stop ;;
-    restart) stop; trap 'stop' EXIT; start; trap - EXIT ;;
+    restart) stop; trap 'stop' EXIT; start; trap - EXIT; menu_start ;;
     status)
         [ -d "$run" ] || die "Stopped"
         safe_run
@@ -199,13 +210,13 @@ case "$cmd" in
             fi
             sh "$app/service.sh" status
         fi ;;
-    password) credentials; stop; start ;;
+    password) credentials; stop; start; menu_start ;;
     remove)
         stop
         if [ -f "$init" ]; then grep -qx '# KVAS-WebUI managed' "$init" || die 'Unrelated init file'; rm "$init"; fi
         if [ "$(readlink "$cli" || :)" = "$init" ]; then rm "$cli"; fi
         rm -rf "$base/current" "$base/previous"
-        rm -f "$state/users"
+        rm -f "$state/users" "$state/menu.sha256"
         echo "Service removed. TLS and recovery data retained in $tls and $state" ;;
     install|update)
         here=$(cd "$(dirname "$0")" && pwd)
@@ -237,7 +248,7 @@ case "$cmd" in
         fi
         stage=$(mktemp -d "$base/stage.XXXXXX")
         trap 'rm -rf "$stage"' EXIT
-        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh api.lua; do cp "$here/$f" "$stage/$f"; done
+        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua; do cp "$here/$f" "$stage/$f"; done
         sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
         if [ "$cmd" = install ]; then
             credentials
@@ -263,6 +274,14 @@ case "$cmd" in
             chmod 755 "$base/init"
             mv "$base/init" "$init"
         fi
-        [ -L "$cli" ] || ln -s "$init" "$cli" ;;
-    *) die 'Use install, update SHA256, certificate, diagnose, status, start, stop, restart, password or remove' ;;
+        [ -L "$cli" ] || ln -s "$init" "$cli"
+        if [ "$cmd" = install ] && [ "$ip" = 192.168.1.1 ]; then
+            printf 'Добавить КВАС в меню Keenetic? [Y/n] '
+            if IFS= read -r choice; then
+                case "$choice" in
+                    ''|y|Y|yes|да|Да) sh "$app/menu.sh" enable || echo 'Menu skipped. WebUI remains available.' >&2 ;;
+                esac
+            fi
+        fi ;;
+    *) die 'Use install, update SHA256, certificate, diagnose, menu, status, start, stop, restart, password or remove' ;;
 esac

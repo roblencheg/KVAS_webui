@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as td:
         s=s.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('server.username = "nobody"','')
         s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
         s=s.replace('$3=="0"',f'$3=="{os.getuid()}"').replace('hash=$(openssl passwd -6)','hash=$(echo testpassword1234 | openssl passwd -6 -stdin)')
+        s=s.replace('/tmp/kvas-menu',td+'/kvas-menu')
         (d/f.name).write_text(s)
     def service(action,fail=False):
         p=subprocess.run(['sh',str(d/'service.sh'),action,'127.0.0.1'],text=True,input='operator\n',env=dict(os.environ,fixtures=td),timeout=40,capture_output=True)
@@ -48,6 +49,14 @@ with tempfile.TemporaryDirectory() as td:
     try:
         service('install')
         service('status')
+        def menu(action,expected=0):
+            result=subprocess.run([str(d/'bin-kvas-webui'),'menu',action],text=True,capture_output=True)
+            assert result.returncode==expected,(result.stdout,result.stderr)
+            return result.stdout
+        assert 'enabled=no' in menu('status')
+        menu('enable',1) # unsupported address must leave WebUI running
+        menu('disable')
+        (d/'kvas-webui/state/menu.sha256').write_text('0'*64+'\n')
         cert=(tls/'cert.pem').read_bytes()
         http(code=401,user=False)
         assert (d/'bin-kvas-webui').is_symlink()
@@ -113,7 +122,9 @@ with tempfile.TemporaryDirectory() as td:
         (d/'api.lua').write_text('bad syntax here')
         service('update',True)
         http()
+        assert 'enabled=yes' in menu('status')
         service('remove')
+        assert not (d/'kvas-webui/state/menu.sha256').exists()
         assert not (d/'bin-kvas-webui').is_symlink()
         assert (tls/'cert.pem').read_bytes()==cert and not list((d/'init.d').iterdir())
         print('Service tests OK')
