@@ -31,8 +31,11 @@ with tempfile.TemporaryDirectory() as td:
     curl=['curl','-q','--noproxy','*','--max-time','5','--cacert',str(tls/'ca.pem'),'-sS']
     jar=str(d/'cookies')
     def login(keep='yes',dest=jar,origin=url,expected=200,password='testpassword1234'):
-        res=subprocess.check_output(curl+['-w','%{http_code}','-u','operator:'+password,'-H','Origin: '+origin,'-H','X-Kvas-Remember: '+keep,'-c',dest,'--data','',url+'/kvas/login'])
+        res=subprocess.check_output(curl+['-D','-','-w','%{http_code}','-u','operator:'+password,'-H','Origin: '+origin,'-H','X-Kvas-Remember: '+keep,'-c',dest,'--data','',url+'/kvas/login'])
         assert res.endswith(str(expected).encode()),res[-150:]
+        if expected==403:
+            assert b'www-authenticate:' not in res.lower() and b'set-cookie:' not in res.lower()
+            assert (b'x-kvas-login: denied' in res.lower())==(password=='wrong')
     def http(path='/',body=None,code=200,user=True,origin=url):
         args=['curl','-q','--noproxy','*','--max-time','5','--cacert',str(tls/'ca.pem'),'-sS','-w','%{http_code}']
         if user: args+=['-b',jar if user is True else user]
@@ -65,7 +68,7 @@ with tempfile.TemporaryDirectory() as td:
         cert=(tls/'cert.pem').read_bytes()
         assert 'id="trust"' in http(user=False)
         login(origin='https://example.org',expected=403)
-        login(password='wrong',expected=401)
+        login(password='wrong',expected=403)
         login()
         raw=(d/'cookies').read_text()
         assert '#HttpOnly_' in raw and '__Secure-Kvas06' in raw
@@ -131,6 +134,8 @@ with tempfile.TemporaryDirectory() as td:
                 tab.fill('#pass','wrong')
                 tab.click('button')
                 tab.wait_for_selector('output:not(:empty)')
+                assert 'Проверь логин' in tab.inner_text('output')
+                assert not tab.context.cookies()
                 browser_login()
                 cookies=tab.context.cookies()
                 assert any(c['httpOnly'] and c['secure'] and c['sameSite']=='Lax' and c['path']=='/kvas/' and c['expires']>0 for c in cookies)

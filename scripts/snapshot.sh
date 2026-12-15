@@ -196,7 +196,7 @@ HTML
 printf '<div hidden id="snapshot" data-metrics="%s" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$metrics" "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
 <header><div class="row"><button id="menu" aria-label="Меню"></button><div class="brand"><svg role="img" aria-label="KVAS" viewBox="0 0 111 21" fill="currentColor"><path d="M0 1h4v8h5L20 1h7L14 11l13 9h-7L9 13H4v7H0zM26 1h5l10 15L51 1h5L43 20h-4zM50 20L64 1h4l14 19h-5L66 5l-6 8h10l3 4H57l-2 3zM85 1h25v4H86v4h21l4 3v5l-4 3H82v-4h25v-4H86l-4-3V4z"/></svg><span>WEB UI</span></div></div><div class="row"><span id="time"></span><span class="badge">Снимок</span><button id="find" aria-label="Поиск по списку" title="Поиск по списку"></button><button id="theme" aria-label="Сменить тему" title="Сменить тему"></button><button id="options" aria-label="Настройки" title="Настройки"></button></div></header>
-<aside><nav></nav><footer>WebUI 0.6.0 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
+<aside><nav></nav><footer>WebUI 0.6.1 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
 <div id="shade"></div>
 <main><article><h1 hidden>Системный монитор</h1>
 <div id="overview" class="grid">
@@ -282,15 +282,15 @@ const metrics=info.metrics.split(',').map(Number);
 const rss=n=>n>0?(n/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'Нет данных';
 const health=live&&metrics[0]&&metrics[1]?'Оба процесса запущены':live?'Нет данных':'Снимок';
 $('#serviceState').textContent=health;
-for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.6.0']]:[['WebUI','0.6.0']]){
+for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.6.1']]:[['WebUI','0.6.1']]){
  const item=make('div','');item.append(make('label',label),make('b',value));$('#processes').append(item);
 }
 const details={
  2:[['Соединение',vpn],['Интерфейс',info.iface||'Нет данных'],['Состояние',status],...(info.iface==='shadowsocks'?[['ss-redir',processState(2)]]:[])],
  3:[['Список рекламы в dnsmasq',ad],['Процесс dnsmasq',processState(0)]],
  4:[['dnscrypt-proxy',processState(1)],['dnsmasq',processState(0)]],
- 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.6.0'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
- 6:[['Режим','Только чтение'],['Версия WebUI','0.6.0']]
+ 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.6.1'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
+ 6:[['Режим','Только чтение'],['Версия WebUI','0.6.1']]
 };
 for(const [i,title,value,ok] of [[4,'DNSCrypt Proxy',processState(1),info.services[1]==='1'],[4,'DNSMasq',processState(0),info.services[0]==='1'],[3,'Блокировка рекламы',ad,info.ads==='on']]){
  const row=make('div','','line'),button=make('button',title,'text');
@@ -385,7 +385,7 @@ function plan(){
 }
 if(editor){
  $('#editor').hidden=false;
- $('footer').textContent='WebUI 0.6.0 · Правки через SSH';
+ $('footer').textContent='WebUI 0.6.1 · Правки через SSH';
  details[6][0][1]='Подтверждение в SSH';
  $('#add').onclick=()=>{
   const raw=$('#names').value.split(/\r?\n/).filter(s=>s.trim());
@@ -437,7 +437,7 @@ function search(){
 }
 $('input').oninput=search;$('#more').onclick=()=>{limit+=40;draw()};search();
 if(live){
- $('footer').textContent='WebUI 0.6.0 · Локальная панель';
+ $('footer').textContent='WebUI 0.6.1 · Локальная панель';
  details[6][0][1]='Правки в браузере';
  details[6].push(['Восстановление','Одна предыдущая версия списка']);
  $('#hint').textContent='Данные на момент снимка. Нажми «Обновить» для нового замера. Состояние интерфейса не гарантирует прохождение трафика.';

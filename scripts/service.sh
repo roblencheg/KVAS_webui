@@ -139,8 +139,9 @@ start(){
         echo '0 ready' > result
         if command -v mkfifo >/dev/null; then mkfifo wake; else mknod wake p; fi
         cp "$app/login.html" login.html
+        cp "$app/login-response.lua" login-response.lua
         cp "$app/api.lua" api.lua
-        chmod 444 login.html origin login result api.lua
+        chmod 444 login-response.lua login.html origin login result api.lua
         chown "$uid" request wake token
         chmod 600 request wake
         chmod 400 token
@@ -175,6 +176,7 @@ auth.backend.htpasswd.userfile = "$run/users"
 auth.require = ("/kvas/login" => ("method" => "basic", "realm" => "KVAS WebUI", "require" => "user=$login"))
 \$HTTP["remoteip"] != "${ip%.*}.0/24" { url.access-deny = ("") }
 magnet.attract-physical-path-to = ("$run/api.lua")
+magnet.attract-response-start-to = ("$run/login-response.lua")
 CONF
         sh "$app/worker.sh" "$app" "$state" "$uid" </dev/null >private/worker.log 2>&1 &
         remember worker $!
@@ -196,6 +198,10 @@ CONF
         }
         url="https://$ip:8787"
         [ "$(probe "$url/kvas/")" = 200 ] && grep -q 'id="trust"' private/response && ! grep -Fq -f token private/response || die 'Public login check failed'
+        [ "$(probe -D private/denied --data '' "$url/kvas/login")" = 403 ] &&
+        grep -iq '^X-Kvas-Login: denied' private/denied &&
+        ! grep -iq '^WWW-Authenticate:' private/denied || die 'Login response check failed'
+        rm -f private/denied
         [ "$(probe "$url/kvas/api")" = 401 ] || die 'Authentication required'
         [ "$(probe -H "@$run/private/headers" -H 'X-Kvas-Remember: no' --data '' -c private/jar "$url/kvas/login")" = 200 ] || die 'Login check failed'
         sed '/^Authorization:/d' private/headers > private/session
@@ -221,7 +227,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.6.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.6.1 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -309,7 +315,7 @@ case "$cmd" in
         fi
         stage=$(mktemp -d "$base/stage.XXXXXX")
         trap 'rm -rf "$stage"' EXIT
-        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua login.html; do cp "$here/$f" "$stage/$f"; done
+        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua login.html login-response.lua; do cp "$here/$f" "$stage/$f"; done
         sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
         if [ "$cmd" = install ]; then
             credentials

@@ -26,14 +26,16 @@ q('form').onsubmit=async e=>{
  e.preventDefault();
  q('button').disabled=true;q('output').textContent='';
  try{
-  const bytes=new TextEncoder().encode(q('#user').value+':'+q('#pass').value);
+  const bytes=new TextEncoder().encode(q('#user').value.trim()+':'+q('#pass').value);
   q('#pass').value='';
   const r=await fetch('/kvas/login',{method:'POST',redirect:'error',cache:'no-store',headers:{
     Authorization:'Basic '+btoa(String.fromCharCode(...bytes)),
     'X-Kvas-Remember':q('#trust').checked?'yes':'no'
   }});
   if(r.ok && await r.text()==='ok'){location.replace('/kvas/');return}
-  q('output').textContent=r.status===401?'Проверь логин и пароль КВАС.':r.status===409?'Лимит сеансов. Отзови старый сеанс через настройки или SSH.':'Сервер отклонил вход.';
+  const denied=r.status===401 || (r.status===403 && r.headers.get('X-Kvas-Login')==='denied');
+  if(denied)q('#pass').focus();
+  q('output').textContent=denied?'Проверь логин и пароль КВАС.':r.status===409?'Лимит сеансов. Отзови старый сеанс через настройки или SSH.':'Сервер отклонил вход.';
  }catch{q('output').textContent='Не удалось подключиться к панели.'}
  finally{q('button').disabled=false}
 };
