@@ -10,6 +10,27 @@ with tempfile.TemporaryDirectory() as td:
     (d/'Packages.gz').write_bytes(gzip.compress(index.encode()))
     (d/'init.d').mkdir()
     (d/'kvas.conf').write_text("SETUP_FINISHED=true\n")
+    (d/'kvas.control').write_text('Version: 1.1.8-release_2\n')
+    (d/'kvas.conf').write_text('SETUP_FINISHED=true\nINFACE_ENT=nwg2\nINFACE_CLI=Wireguard2\nDNS_CRYPT_PORT=9153\nDNS_STATIC_1=1.1.1.1\n')
+    (d/'inface_equals').write_text('Wireguard2|nwg2|AWG1\nWireguard1|nwg1|AWG0\n')
+    (d/'curl').write_text((d/'curl').read_text().replace('if [ "$1" = -q ]',"""case "$*" in *79/rci/show/interface*) echo '[{"id":"Wireguard1","type":"Wireguard","state":"up","connected":"yes","description":"AWG0"},{"id":"Wireguard2","type":"Wireguard","state":"up","connected":"yes","description":"AWG1"}]';exit;;esac
+if [ "$1" = -q ]"""))
+    for name in ['adblock/ads.hosts.list','ndm/fs.d/100-vpn','cron.5mins/check_vpn','libs/check','libs/update','libs/hosts','main/setup']:
+        item=d/name
+        item.parent.mkdir(exist_ok=True,parents=True)
+        item.write_text('# fixture\n')
+    (d/'dnsmasq.conf').write_text('server=1.1.1.1\n')
+    for name,body in [('pidof','case "$1" in dnsmasq) exit 0;; dnscrypt-proxy) grep -q 9153 '+td+'/dnsmasq.conf;; *) exit 1;; esac'),
+                      ('init.d/S56dnsmasq','[ ! -f '+td+'/restartfail ] || { rm '+td+'/restartfail; exit 1; }'),
+                      ('init.d/S09dnscrypt-proxy2','exit 0')]:
+        (d/name).write_text('#!/bin/sh\n'+body+'\n')
+        (d/name).chmod(0o700)
+    lib=d/'libs/vpn'
+    lib.write_text("""cmd_dns_crypt_on(){ sed -i 's/1.1.1.1/127.0.0.1#9153/' "$dns"; }
+cmd_dns_crypt_off(){ sed -i 's/127.0.0.1#9153/1.1.1.1/' "$dns"; }
+switch_vpn_on(){ sed -i "s/^INFACE_ENT=.*/INFACE_ENT=$1/;s/^INFACE_CLI=.*/INFACE_CLI=$2/" "$cfg"; }
+cmd_vpn_iptable_reset(){ :; }
+""")
     hosts=d/'hosts.list'
     hosts.write_text('base.example\n')
     (d/'kvas').write_text('#!/bin/sh\necho "$1" >> '+td+'/calls\nif [ -f '+td+'/fail ]; then rm '+td+'/fail; exit 1; fi\n')
@@ -21,6 +42,8 @@ with tempfile.TemporaryDirectory() as td:
         s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
         s=s.replace('$3=="0"',f'$3=="{os.getuid()}"').replace('hash=$(openssl passwd -6)','hash=$(echo testpassword1234 | openssl passwd -6 -stdin)')
         s=s.replace('/tmp/kvas-menu',td+'/kvas-menu')
+        s=s.replace('/opt/lib/opkg/info/kvas.control',td+'/kvas.control').replace('/opt/apps/kvas/bin/',td+'/')
+        s=s.replace('2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445',hashlib.sha256(lib.read_bytes()).hexdigest())
         (d/f.name).write_text(s)
     def service(action,fail=False):
         p=subprocess.run(['sh',str(d/'service.sh'),action,'127.0.0.1'],text=True,input='operator\n',env=dict(os.environ,fixtures=td),timeout=40,capture_output=True)
@@ -50,6 +73,7 @@ with tempfile.TemporaryDirectory() as td:
         for n in range(100):
             reply=http('/api','status')
             if reply.startswith(ident):
+                if reply!=ident+" "+expected: print((d/"run/private/log").read_text()[-1200:])
                 assert reply==ident+' '+expected,reply
                 return
             time.sleep(.1)
@@ -107,6 +131,30 @@ with tempfile.TemporaryDirectory() as td:
         cli('revoke',http('/api','devices').splitlines()[1].split()[0])
         http('/api','status',401,user=another)
         job('refresh',expected='ok')
+        def revision():
+            data=re.search('id="control" data-labels="[^"]*">([0-9a-f]+)<',http())[1]
+            return bytes.fromhex(data).decode().split()[0]
+        old=revision()
+        http('/api','a'*32+' vpn\n'+old+'.other',400)
+        job('vpn',old+'.Wireguard99','changed')
+        (d/'restartfail').touch()
+        job('adson',old+'.on','adsrollback')
+        assert (d/'dnsmasq.conf').read_text()=='server=1.1.1.1\n'
+        job('adson',old+'.on','ok')
+        job('adsoff',old+'.off','changed')
+        job('adsoff',revision()+'.off','ok')
+        job('dnson',revision()+'.on','ok')
+        job('dnsoff',revision()+'.off','ok')
+        job('vpn',revision()+'.Wireguard1','ok')
+        job('vpn',revision()+'.Wireguard2','ok')
+        assert hosts.read_text()=='base.example\n'
+        lib.write_text(lib.read_text()+'# incompatible')
+        job('dnson',revision()+'.on','changed')
+        lib.write_text(lib.read_text().removesuffix('# incompatible'))
+        job('apply',base()+''.join('\n+x%d.org'%i for i in range(501)),'invalid')
+        job('apply',base()+''.join('\n+x%d.org'%i for i in range(500)))
+        assert len(hosts.read_text().splitlines())==501
+        job('restore',base())
         job('apply','0'*64+'\n+test.example','stale')
         job('apply',base()+'\n+test.example')
         assert hosts.read_text()=='base.example\ntest.example\n'
@@ -141,6 +189,19 @@ with tempfile.TemporaryDirectory() as td:
                 assert any(c['httpOnly'] and c['secure'] and c['sameSite']=='Lax' and c['path']=='/kvas/' and c['expires']>0 for c in cookies)
                 tab.reload()
                 tab.wait_for_selector('#openList')
+                tab.click('nav button[data-page="5"]')
+                for host,hit in [('a.base.example',True),('evilbase.example',False)]:
+                    tab.fill('#lookup',host)
+                    tab.press('#lookup','Enter')
+                    assert ('Подходящие' in tab.inner_text('#details'))==hit
+                tab.click('nav button[data-page="2"]')
+                tab.click('[data-action=vpn]')
+                assert 'AWG0' in tab.inner_text('#caption')
+                tab.click('#cancel')
+                tab.click('nav button[data-page="3"]')
+                tab.click('[data-action=adson]')
+                with tab.expect_navigation(): tab.click('#accept')
+                tab.wait_for_selector('[data-action=adsoff]')
                 tab.click('#options')
                 tab.wait_for_selector('#devices .line')
                 tab.on('dialog',lambda dialog:dialog.accept())
@@ -148,7 +209,9 @@ with tempfile.TemporaryDirectory() as td:
                 tab.wait_for_selector('#user')
                 browser_login()
                 tab.click('#openList')
-                tab.fill('#names','test.example')
+                tab.set_input_files('#import',dict(name='domains.txt',mimeType='text/plain',buffer=b'# note\nbase.example\ntest.example\ntest.example\n'))
+                tab.wait_for_selector('#changes .line')
+                assert tab.locator('#changes .line').count()==1
                 tab.click('#add')
                 tab.click('#send')
                 assert tab.inner_text('#review')=='+test.example'
@@ -158,7 +221,7 @@ with tempfile.TemporaryDirectory() as td:
                 with tab.expect_navigation(): tab.click('#accept')
                 assert hosts.read_text()=='base.example\ntest.example\n'
                 assert tab.locator('#list b').count()==2
-                tab.locator('nav button').nth(6).click()
+                tab.click('nav button[data-page="6"]')
                 tab.click('#restore')
                 with tab.expect_navigation(): tab.click('#accept')
                 assert hosts.read_text()=='base.example\n'
@@ -200,7 +263,7 @@ with tempfile.TemporaryDirectory() as td:
         assert not (d/'kvas-webui-devices').exists()
         assert not (d/'kvas-webui/state/menu.sha256').exists()
         assert not (d/'bin-kvas-webui').is_symlink()
-        assert (tls/'cert.pem').read_bytes()==cert and not list((d/'init.d').iterdir())
+        assert (tls/'cert.pem').read_bytes()==cert and {item.name for item in (d/'init.d').iterdir()}=={'S56dnsmasq','S09dnscrypt-proxy2'}
         print('Service tests OK')
     finally:
         if (d/'run').exists():

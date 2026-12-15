@@ -33,6 +33,12 @@ while IFS= read -r signal <&3; do
     outcome=ok
     case "$action" in
         refresh) ;;
+        adson|adsoff|dnson|dnsoff|vpn)
+            if sh "$app/control.sh" "$action" private/input > private/log 2>&1; then
+                outcome=ok
+            else
+                case $? in 2) outcome=changed;; 3) outcome=adsrollback;; *) outcome=unverified;; esac
+            fi ;;
         apply|restore)
             mode=review
             [ "$action" != restore ] || mode=restore

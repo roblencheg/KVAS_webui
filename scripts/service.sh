@@ -227,7 +227,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.6.1 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.7.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -294,7 +294,7 @@ case "$cmd" in
             [ "${#digest}" = 64 ] || die 'Usage: kvas-webui update SHA256 (see README)'
             installer=$(mktemp /tmp/kvas-install.XXXXXX)
             trap 'rm -f "$installer"' EXIT
-            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/main/install.sh -o "$installer"
+            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 "https://raw.githubusercontent.com/roblencheg/KVAS_webui/main/install.sh?sha256=$digest" -o "$installer"
             echo "$digest  $installer" | sha256sum -c -
             sh "$installer" update
             exit
@@ -315,7 +315,7 @@ case "$cmd" in
         fi
         stage=$(mktemp -d "$base/stage.XXXXXX")
         trap 'rm -rf "$stage"' EXIT
-        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua login.html login-response.lua; do cp "$here/$f" "$stage/$f"; done
+        for f in trial.sh edit.sh snapshot.sh control.sh worker.sh service.sh menu.sh api.lua login.html login-response.lua; do cp "$here/$f" "$stage/$f"; done
         sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
         if [ "$cmd" = install ]; then
             credentials

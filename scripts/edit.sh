@@ -93,7 +93,7 @@ function stop(){err=1;exit 1}
 NR==FNR {
     if(FNR==1)next
     op=substr($0,1,1);v=substr($0,2);key=tolower(v)
-    if(++changes>50 || !valid(v) || key in ops || (op!="+" && op!="-"))stop()
+    if(++changes>500 || !valid(v) || key in ops || (op!="+" && op!="-"))stop()
     ops[key]=op; value[key]=v;next
 }
 {

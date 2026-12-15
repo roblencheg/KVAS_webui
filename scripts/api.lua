@@ -145,6 +145,12 @@ local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")
 if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n]") then return 400 end
 if action == "refresh" then
     if data ~= "" then return 400 end
+elseif action=="adson" or action=="adsoff" or action=="dnson" or action=="dnsoff" or action=="vpn" then
+    local hash, value = data:match("^([0-9a-f]+)%.([a-zA-Z0-9]+)$")
+    if not hash or #hash~=64 or #value>20 then return 400 end
+    if action=="vpn" then
+        if not value:match("^Wireguard%d+$") then return 400 end
+    elseif value~=action:sub(4) then return 400 end
 elseif action == "apply" then
     if #data <= 64 or #data > 16384 or not data:match("^[a-f0-9]+\n[+-]") then return 400 end
 elseif action == "restore" then
