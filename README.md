@@ -2,9 +2,9 @@
 
 Бесплатная панель для [КВАС](https://github.com/qzeleza/kvas) на Keenetic с Entware. Независимый проект сообщества.
 
-## 0.4.0 · Предварительная версия
+## 0.5.0 · Предварительная версия
 
-[Установка и удаление](docs/service.md) · [Расширение для Chrome и Edge](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) · [Вид на телефоне](docs/phone.png)
+[Установка и удаление](docs/service.md) · [Меню Keenetic](#меню-keenetic) · [Архивное расширение](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) · [Вид на телефоне](docs/phone.png)
 
 ![Системный монитор КВАС с демонстрационными данными](docs/monitor.png)
 
@@ -12,7 +12,22 @@
 
 **Применение плана или восстановление вызывает `kvas update` и может временно прервать DNS и VPN.** Сохраните независимую копию списка. Никому не передавайте пароль панели.
 
-### Как открыть КВАС из Keenetic
+### Меню Keenetic
+
+На Giga KN-1011 с KeeneticOS 5.2.0 и LAN-адресом 192.168.1.1 можно добавить **КВАС** сразу после «Маршрутизация». Ссылка открывает локальную панель в новой вкладке с отдельной авторизацией. Первичная установка предлагает включить меню. После обновления с ранних версий включите его вручную.
+
+```sh
+kvas-webui menu enable
+kvas-webui menu status
+```
+
+Ожидается `enabled=yes index=ours assets=ours`. Обновите страницу Keenetic через Ctrl+F5. Для отключения выполните `kvas-webui menu disable` и перезагрузите вкладку. [Условия подключения и восстановление](docs/service.md#меню-keenetic).
+
+Пробная версия с временным пунктом и переходом проверена на KN-1011. Постоянный режим и новая позиция проверены на стенде с имитацией монтирования и меню. Перезагрузка устройства пока не проверена.
+
+### Архивное расширение для браузера
+
+Отключите расширение при использовании встроенного пункта.
 
 1. [Скачайте ZIP](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) и распакуйте. Расширение работает и с панелью 0.3.0.
 2. Откройте `chrome://extensions` или `edge://extensions`, включите режим разработчика и нажмите «Загрузить распакованное расширение». Выберите каталог с manifest.json. Сохраните эту папку.
@@ -26,7 +41,7 @@
 | Среда | Проверка |
 |---|---|
 | Keenetic MT7621, Entware mipselsf-k3.4, КВАС 1.1.8 release 2 | На 0.3.0 проверены установка, HTTPS, добавление, восстановление и удаление. Автозапуск после перезагрузки пока не проверен |
-| Linux, lighttpd, Chromium | На 0.4.0 проверены установка, операции со списком на тестовых данных, скачивание CA, обновление, откат при ошибке и удаление |
+| Linux, lighttpd, Chromium | На 0.5.0 проверены установка, операции со списком на тестовых данных, скачивание CA, обновление, откат при ошибке и удаление |
 | Домашняя сеть | IPv4 /24, доступ только из LAN. Не открывайте порт 8787 в интернет |
 
 ### Первая установка
@@ -34,18 +49,18 @@
 Сначала прочитайте [требования и настройку доверия](docs/service.md). В интерактивной SSH-консоли Entware под root выполните команду со своим LAN-адресом.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/install.sh -o "$f"; echo "6c2c3da3b451aa03f2ab272eba17aab520209d895f2b127e57c1fdbad0d15b85  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/2769044a4e9410d0523e047ab629962ddbcfee6b/install.sh -o "$f"; echo "c4a58e4650a7a92bdf5c33f94f5e120a1803adabbcdde7897feb3e30c040495b  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
 ```
 
-### Обновление с 0.3.0
+### Обновление с 0.3.0 и 0.4.0
 
 Дождитесь завершения операций со списком. На время обновления будет перезапущена служба панели. IP, логин, пароль и действующий сертификат сохраняются.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/install.sh -o "$f"; echo "6c2c3da3b451aa03f2ab272eba17aab520209d895f2b127e57c1fdbad0d15b85  $f" | sha256sum -c -; sh "$f" update)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/2769044a4e9410d0523e047ab629962ddbcfee6b/install.sh -o "$f"; echo "c4a58e4650a7a92bdf5c33f94f5e120a1803adabbcdde7897feb3e30c040495b  $f" | sha256sum -c -; sh "$f" update)
 ```
 
-Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `6c2c3da3b451aa03f2ab272eba17aab520209d895f2b127e57c1fdbad0d15b85`.
+Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `c4a58e4650a7a92bdf5c33f94f5e120a1803adabbcdde7897feb3e30c040495b`.
 
 ## Временная панель
 
