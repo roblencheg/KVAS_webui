@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вход · КВАС</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;min-height:100vh;place-items:center;background:#171e29;color:#dae1eb;font:16px/1.5 system-ui,sans-serif}
+form{width:min(420px,94vw);padding:clamp(20px,5vw,36px);background:#1b2534;border:1px solid #46546a;border-radius:9px}
+b{color:#08ace9;font-size:23px;letter-spacing:2px}h1{font-size:22px;margin:24px 0 15px}
+input,button{font:inherit;color:inherit;border-radius:4px}input:not([type=checkbox]),button{display:block;width:100%;padding:10px 12px;margin:5px 0 16px}
+input{background:#151d29;border:1px solid #59687b;accent-color:#009cd7}
+button{border:none;background:#039fdb;color:#081c29;font-weight:650;cursor:pointer;margin:20px 0 0}
+button:disabled{opacity:.6}small{display:block;color:#abbccc;margin:6px 0}output{color:#ffbc9d;display:block;margin-top:12px}
+@media(prefers-color-scheme:light){body{background:#eff3f7;color:#203146}form,input{background:white;border-color:#c3cdd8}small{color:#58697c}output{color:#a52a1b}}
+</style>
+<form method="post" action="/kvas/login">
+<b>KVAS</b> WEB UI
+<h1>Вход в панель КВАС</h1>
+<label>Логин КВАС<input id="user" autocomplete="username" maxlength="32" required autofocus></label>
+<label>Пароль КВАС<input id="pass" type="password" autocomplete="current-password" required></label>
+<label><input type="checkbox" id="trust"> Запомнить на 90 дней</label>
+<small>Только для личного устройства. Выход из Keenetic не завершает сеанс КВАС.</small>
+<button>Войти</button><output role="alert"></output>
+</form>
+<script>
+const q=s=>document.querySelector(s);
+q('form').onsubmit=async e=>{
+ e.preventDefault();
+ q('button').disabled=true;q('output').textContent='';
+ try{
+  const bytes=new TextEncoder().encode(q('#user').value+':'+q('#pass').value);
+  q('#pass').value='';
+  const r=await fetch('/kvas/login',{method:'POST',redirect:'error',cache:'no-store',headers:{
+    Authorization:'Basic '+btoa(String.fromCharCode(...bytes)),
+    'X-Kvas-Remember':q('#trust').checked?'yes':'no'
+  }});
+  if(r.ok && await r.text()==='ok'){location.replace('/kvas/');return}
+  q('output').textContent=r.status===401?'Проверь логин и пароль КВАС.':r.status===409?'Лимит сеансов. Отзови старый сеанс через настройки или SSH.':'Сервер отклонил вход.';
+ }catch{q('output').textContent='Не удалось подключиться к панели.'}
+ finally{q('button').disabled=false}
+};
+</script></html>

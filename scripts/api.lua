@@ -4,7 +4,6 @@ local h = r.req_header
 r.resp_header["Cache-Control"] = "no-store"
 r.resp_header["X-Frame-Options"] = "DENY"
 r.resp_header["X-Content-Type-Options"] = "nosniff"
-if r.req_attr["uri.path"] ~= "/api" then return 0 end
 local dir = r.req_attr["physical.doc-root"] .. "/../"
 local function read(name, fmt)
     local f = assert(io.open(dir .. name, "r"))
@@ -18,7 +17,98 @@ local function reply(code, text)
     r.resp_body.set(text)
     return code
 end
-if r.req_attr["request.method"] ~= "POST" or r.req_env["REMOTE_USER"] ~= read("login")
+-- Runs after mod_auth. Only /kvas/login accepts Basic credentials.
+-- Nothing private resides in the public document root.
+local path = r.req_attr["uri.path"]
+local method = r.req_attr["request.method"]
+local origin = read("origin")
+r.resp_header["Referrer-Policy"] = "no-referrer"
+r.resp_header["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+if "https://" .. (h["Host"] or "") ~= origin then return 403 end
+if path=="/" and method=="GET" then
+    r.resp_header["Location"]="/kvas/"
+    return 303
+end
+local function html(name)
+    r.resp_header["Content-Type"]="text/html; charset=utf-8"
+    r.resp_body.set(read(name,"*a"))
+    return 200
+end
+local now=os.time()
+local function random(n)
+    local f=assert(io.open("/dev/urandom","rb"))
+    local v=f:read(n)
+    f:close()
+    assert(v and #v==n)
+    return lighty.c.hexenc(v):lower()
+end
+local function sha(v)
+    return assert(lighty.c.md("sha256",v.."|"..read("users"))):lower()
+end
+-- Only fixed filenames. The private /opt directory is writable by root only.
+local function filename(i)
+    return (i<=12 and "/opt/etc/kvas-webui-devices/" or dir.."sessions/")..i
+end
+local function get(i)
+    local f=assert(io.open(filename(i),"r"))
+    local line=f:read("*l") or ""
+    f:close()
+    local id,key,issued,expiry,client=line:match("^([a-f0-9]+) ([a-f0-9]+) (%d+) (%d+) ([a-zA-Z0-9/-]+)$")
+    if id and #id==16 and #key==64 and tonumber(issued)<=now and now<tonumber(expiry) then
+        return {id=id,key=key,issued=issued,expiry=expiry,client=client}
+    end
+end
+local function put(i,v)
+    local f=assert(io.open(filename(i),"w"))
+    local ok=f:write(v)
+    assert(f:close() and ok)
+end
+local cookie="__Secure-Kvas06"
+local function issue(value,age)
+    r.resp_header["Set-Cookie"]=cookie.."="..value.."; Path=/kvas/; HttpOnly; Secure; SameSite=Lax"..(age and "; Max-Age="..age or "")
+end
+local slot,current
+local raw=("; "..(h["Cookie"] or "")..";"):match(";%s*__Secure%-Kvas06=(%d+%.[a-f0-9]+);")
+if raw and #raw<=67 then
+    local index,key=raw:match("^(%d+)%.([a-f0-9]+)$")
+    index=tonumber(index)
+    if index>=1 and index<=24 and #key==64 then
+        local record=get(index)
+        if record and lighty.c.secret_eq(record.key,sha(key)) then slot,current=index,record end
+    end
+end
+if path=="/kvas/login" then
+    if method~="POST" or h["Origin"]~=origin or r.req_env["REMOTE_USER"]~=read("login")
+        or not h["Authorization"] or (h["X-Kvas-Remember"]~="yes" and h["X-Kvas-Remember"]~="no") then return 403 end
+    local keep=h["X-Kvas-Remember"]=="yes"
+    local age=keep and 7776000 or 43200
+    local first=keep and 1 or 13
+    local pick
+    for i=first,first+11 do
+        if i==slot or not get(i) then pick=i;break end
+    end
+    if not pick then return reply(409,"full") end
+    local ua=h["User-Agent"] or ""
+    local osname=ua:find("Android") and "Android" or ua:find("Windows") and "Windows" or (ua:find("iPhone") or ua:find("iPad")) and "iOS" or ua:find("Macintosh") and "macOS" or ua:find("Linux") and "Linux" or "Other"
+    local client=ua:find("Edg") and "Edge" or ua:find("Firefox") and "Firefox" or ua:find("Chrome") and "Chrome" or ua:find("Safari") and "Safari" or "Other"
+    local secret=random(32)
+    put(pick,table.concat({random(8),sha(secret),now,now+age,client.."/"..osname}," ").."\n")
+    if slot and slot~=pick then put(slot,"") end
+    issue(pick.."."..secret,keep and age or nil)
+    return reply(200,"ok")
+end
+if path=="/kvas/" and method=="GET" then
+    if not slot then return html("login.html") end
+    return html("panel.html")
+end
+if not slot then return reply(401,"expired") end
+if path=="/kvas/kvas-ca.cer" and method=="GET" then
+    r.resp_header["Content-Type"]="application/pkix-cert"
+    r.resp_body.set(read("kvas-ca.cer","*a"))
+    return 200
+end
+if path~="/kvas/api" then return 404 end
+if method ~= "POST"
     or h["Content-Type"] ~= "text/plain" or h["Origin"] ~= read("origin")
     or h["X-Kvas-Token"] ~= read("token") then return 403 end
 local b = r.req_body
@@ -26,6 +116,29 @@ if b.len < 1 or b.len > 16450 then return 400 end
 if not b.collect then return 0 end
 local body = b.get
 if not body or #body ~= b.len then return 400 end
+if body=="devices" then
+    local lines={}
+    for i=1,24 do
+        local v=get(i)
+        if v then
+            lines[#lines+1]=table.concat({v.id,v.client,v.issued,v.expiry,i<=12 and "trusted" or "session",i==slot and "here" or "other"}," ")
+        end
+    end
+    return reply(200,table.concat(lines,"\n"))
+end
+local revoke=body:match("^revoke ([a-f0-9]+)$")
+if revoke or body=="logout" or body=="revoke-all" then
+    local done=false
+    for i=1,24 do
+        local v=get(i)
+        if v and (v.id==revoke or body=="revoke-all" or (body=="logout" and i==slot)) then
+            put(i,"")
+            done=true
+            if i==slot then issue("",0) end
+        end
+    end
+    return reply(done and 200 or 404,"ok")
+end
 local state = read("result")
 if body == "status" then return reply(200, state) end
 local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")

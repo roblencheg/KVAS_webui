@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as td:
     (d/'kvas').write_text('#!/bin/sh\necho "$1" >> '+td+'/calls\nif [ -f '+td+'/fail ]; then rm '+td+'/fail; exit 1; fi\n')
     (d/'kvas').chmod(0o700)
     for f in Path('scripts').glob('*'):
-        if f.suffix not in ('.sh','.lua'): continue
+        if f.suffix not in ('.sh','.lua','.html'): continue
         s=f.read_text().replace('/opt/etc/',td+'/').replace('/opt/bin/kvas-webui',td+'/bin-kvas-webui').replace('/opt/bin/kvas',td+'/kvas').replace('/tmp/kvas-webui-service',td+'/run')
         s=s.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('server.username = "nobody"','')
         s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
@@ -28,11 +28,16 @@ with tempfile.TemporaryDirectory() as td:
         if bool(p.returncode)!=fail: raise RuntimeError(p.stderr)
     tls=d/'kvas-webui-tls'
     url='https://127.0.0.1:8787'
+    curl=['curl','-q','--noproxy','*','--max-time','5','--cacert',str(tls/'ca.pem'),'-sS']
+    jar=str(d/'cookies')
+    def login(keep='yes',dest=jar,origin=url,expected=200,password='testpassword1234'):
+        res=subprocess.check_output(curl+['-w','%{http_code}','-u','operator:'+password,'-H','Origin: '+origin,'-H','X-Kvas-Remember: '+keep,'-c',dest,'--data','',url+'/kvas/login'])
+        assert res.endswith(str(expected).encode()),res[-150:]
     def http(path='/',body=None,code=200,user=True,origin=url):
         args=['curl','-q','--noproxy','*','--max-time','5','--cacert',str(tls/'ca.pem'),'-sS','-w','%{http_code}']
-        if user: args+=['-u','operator:testpassword1234']
+        if user: args+=['-b',jar if user is True else user]
         if body is not None: args+=['-H','Origin: '+origin,'-H','Content-Type: text/plain','-H','X-Kvas-Token: '+token,'--data-binary',body]
-        res=subprocess.check_output(args+[url+path]).decode()
+        res=subprocess.check_output(args+[url+'/kvas'+path]).decode()
         assert res.endswith(str(code)),res[-200:]
         return res[:-3]
     def base(): return hashlib.sha256(hosts.read_bytes()).hexdigest()
@@ -58,10 +63,26 @@ with tempfile.TemporaryDirectory() as td:
         menu('disable')
         (d/'kvas-webui/state/menu.sha256').write_text('0'*64+'\n')
         cert=(tls/'cert.pem').read_bytes()
-        http(code=401,user=False)
+        assert 'id="trust"' in http(user=False)
+        login(origin='https://example.org',expected=403)
+        login(password='wrong',expected=401)
+        login()
+        raw=(d/'cookies').read_text()
+        assert '#HttpOnly_' in raw and '__Secure-Kvas06' in raw
+        assert raw.strip().split()[-1].split('.')[-1] not in (d/'kvas-webui-devices/1').read_text()
+        record=d/'kvas-webui-devices/1'
+        fields=record.read_text().split()
+        assert int(fields[3])-int(fields[2])==90*86400
+        fields[3]='1'
+        record.write_text(' '.join(fields)+'\n')
+        assert 'id="trust"' in http()
+        login()
+        assert 'id="trust"' in http(user=False)
+        for path in ('/index.html','/panel.html','/../panel.html','/api','/../private/headers'):
+            assert b'data-token=' not in subprocess.check_output(curl+[url+path])
         assert (d/'bin-kvas-webui').is_symlink()
         http('/kvas-ca.cer',user=False,code=401)
-        der=subprocess.check_output(['curl','-q','--noproxy','*','--cacert',str(tls/'ca.pem'),'-fsS','-u','operator:testpassword1234',url+'/kvas-ca.cer'])
+        der=subprocess.check_output(['curl','-q','--noproxy','*','--cacert',str(tls/'ca.pem'),'-fsS','-b',jar,url+'/kvas/kvas-ca.cer'])
         assert der==subprocess.check_output(['openssl','x509','-in',str(tls/'ca.pem'),'-outform','DER'])
         page=http()
         assert re.search(r'data-metrics="[1-9]\d*,[1-9]\d*,',page)
@@ -70,6 +91,18 @@ with tempfile.TemporaryDirectory() as td:
         http('/api','status',403,origin='https://other.invalid')
         http('/api','status',401,user=False)
         http('/api','a'*32+' apply\n'+base()+'\n+bad;command',400)
+        another=str(d/'another')
+        login('no',another)
+        rows=http('/api','devices').splitlines()
+        assert len(rows)==2 and 'trusted here' in rows[0] and 'session other' in rows[1]
+        http('/api','revoke '+rows[1].split()[0])
+        http('/api','devices',401,user=another)
+        login('no',another)
+        def cli(*args):
+            return subprocess.check_output([str(d/'bin-kvas-webui'),'devices',*args],text=True)
+        assert 'trusted ' in cli('list')
+        cli('revoke',http('/api','devices').splitlines()[1].split()[0])
+        http('/api','status',401,user=another)
         job('refresh',expected='ok')
         job('apply','0'*64+'\n+test.example','stale')
         job('apply',base()+'\n+test.example')
@@ -83,11 +116,32 @@ with tempfile.TemporaryDirectory() as td:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=os.environ['CHROME_BIN'],args=['--disable-gpu'])
-                tab=browser.new_page(ignore_https_errors=True,http_credentials=dict(username='operator',password='testpassword1234'))
+                tab=browser.new_page(ignore_https_errors=True)
                 tab.set_default_timeout(6000)
                 errors=[]
                 tab.on('pageerror',lambda e:errors.append(str(e)))
                 tab.goto(url)
+                def browser_login():
+                    tab.fill('#user','operator')
+                    tab.fill('#pass','testpassword1234')
+                    tab.check('#trust')
+                    tab.click('button')
+                    tab.wait_for_selector('#openList')
+                tab.fill('#user','operator')
+                tab.fill('#pass','wrong')
+                tab.click('button')
+                tab.wait_for_selector('output:not(:empty)')
+                browser_login()
+                cookies=tab.context.cookies()
+                assert any(c['httpOnly'] and c['secure'] and c['sameSite']=='Lax' and c['path']=='/kvas/' and c['expires']>0 for c in cookies)
+                tab.reload()
+                tab.wait_for_selector('#openList')
+                tab.click('#options')
+                tab.wait_for_selector('#devices .line')
+                tab.on('dialog',lambda dialog:dialog.accept())
+                tab.get_by_text('Выйти',exact=True).click()
+                tab.wait_for_selector('#user')
+                browser_login()
                 tab.click('#openList')
                 tab.fill('#names','test.example')
                 tab.click('#add')
@@ -112,18 +166,33 @@ with tempfile.TemporaryDirectory() as td:
         job('apply',base()+'\n+remove.example')
         job('apply',base()+'\n-remove.example')
         assert hosts.read_text()=='base.example\n'
-        service('password')
-        http()
+        login('no',another)
         service('restart')
-        http()
+        assert 'id="trust"' in http(user=another)
+        assert 'data-token=' in http()
+        service('password')
+        assert 'id="trust"' in http()
+        login()
+        assert 'data-token=' in http()
+        service('restart')
+        assert 'data-token=' in http()
         service('update')
-        http()
+        assert 'data-token=' in http()
         assert (tls/'cert.pem').read_bytes()==cert
         (d/'api.lua').write_text('bad syntax here')
         service('update',True)
         http()
         assert 'enabled=yes' in menu('status')
+        token=re.search('data-token="([0-9a-f]+)"',http())[1]
+        login('yes',another)
+        http('/api','revoke-all')
+        http('/api','status',401,user=another)
+        http('/api','status',401)
+        login()
+        cli('revoke-all')
+        http('/api','status',401)
         service('remove')
+        assert not (d/'kvas-webui-devices').exists()
         assert not (d/'kvas-webui/state/menu.sha256').exists()
         assert not (d/'bin-kvas-webui').is_symlink()
         assert (tls/'cert.pem').read_bytes()==cert and not list((d/'init.d').iterdir())

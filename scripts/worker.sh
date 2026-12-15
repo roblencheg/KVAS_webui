@@ -17,7 +17,7 @@ snapshot(){
     set -- $(memory web) $(memory worker)
     KVAS_METRICS="$1,$3,$2,$4" KVAS_EDIT_TOKEN=$(cat token) KVAS_PANEL=1 sh "$app/snapshot.sh" > private/page &&
     chown "$uid" private/page && chmod 400 private/page &&
-    mv -f private/page www/index.html
+    mv -f private/page panel.html
 }
 snapshot
 exec 3<>wake

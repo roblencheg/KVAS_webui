@@ -173,6 +173,10 @@ input{margin-top:8px}
 textarea{display:block;resize:vertical;margin-top:8px;min-height:84px}
 #editor{padding:14px 0 20px;border-bottom:1px solid var(--line);margin:0 0 12px}
 .actions{margin:16px 0}
+#devices{border-top:1px solid var(--border);margin-top:26px;padding-top:20px}
+#devices .line{padding:15px 0;gap:14px;flex-wrap:wrap}
+#devices .line p{margin:4px 0}
+#details #devices .line button{margin-top:0}
 #details button,#restore{margin-top:18px}
 #details a{display:inline-flex;margin:18px 16px 0 0}
 #hint{margin-top:18px}
@@ -192,7 +196,7 @@ HTML
 printf '<div hidden id="snapshot" data-metrics="%s" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$metrics" "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
 <header><div class="row"><button id="menu" aria-label="Меню"></button><div class="brand"><svg role="img" aria-label="KVAS" viewBox="0 0 111 21" fill="currentColor"><path d="M0 1h4v8h5L20 1h7L14 11l13 9h-7L9 13H4v7H0zM26 1h5l10 15L51 1h5L43 20h-4zM50 20L64 1h4l14 19h-5L66 5l-6 8h10l3 4H57l-2 3zM85 1h25v4H86v4h21l4 3v5l-4 3H82v-4h25v-4H86l-4-3V4z"/></svg><span>WEB UI</span></div></div><div class="row"><span id="time"></span><span class="badge">Снимок</span><button id="find" aria-label="Поиск по списку" title="Поиск по списку"></button><button id="theme" aria-label="Сменить тему" title="Сменить тему"></button><button id="options" aria-label="Настройки" title="Настройки"></button></div></header>
-<aside><nav></nav><footer>WebUI 0.5.0 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
+<aside><nav></nav><footer>WebUI 0.6.0 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
 <div id="shade"></div>
 <main><article><h1 hidden>Системный монитор</h1>
 <div id="overview" class="grid">
@@ -278,15 +282,15 @@ const metrics=info.metrics.split(',').map(Number);
 const rss=n=>n>0?(n/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'Нет данных';
 const health=live&&metrics[0]&&metrics[1]?'Оба процесса запущены':live?'Нет данных':'Снимок';
 $('#serviceState').textContent=health;
-for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.5.0']]:[['WebUI','0.5.0']]){
+for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.6.0']]:[['WebUI','0.6.0']]){
  const item=make('div','');item.append(make('label',label),make('b',value));$('#processes').append(item);
 }
 const details={
  2:[['Соединение',vpn],['Интерфейс',info.iface||'Нет данных'],['Состояние',status],...(info.iface==='shadowsocks'?[['ss-redir',processState(2)]]:[])],
  3:[['Список рекламы в dnsmasq',ad],['Процесс dnsmasq',processState(0)]],
  4:[['dnscrypt-proxy',processState(1)],['dnsmasq',processState(0)]],
- 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.5.0'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
- 6:[['Режим','Только чтение'],['Версия WebUI','0.5.0']]
+ 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.6.0'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
+ 6:[['Режим','Только чтение'],['Версия WebUI','0.6.0']]
 };
 for(const [i,title,value,ok] of [[4,'DNSCrypt Proxy',processState(1),info.services[1]==='1'],[4,'DNSMasq',processState(0),info.services[0]==='1'],[3,'Блокировка рекламы',ad,info.ads==='on']]){
  const row=make('div','','line'),button=make('button',title,'text');
@@ -325,6 +329,7 @@ $('#options').innerHTML=icon('settings');$('#options').onclick=()=>go(6);
 $('#find').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
 $('#openList').innerHTML=icon('arrow');
 $('#find').onclick=$('#openList').onclick=()=>{go(1);$('input').focus()};
+let renderDevices;
 function go(i){
  $('#recovery').hidden=!live||i!==6;
  menu(false);
@@ -337,8 +342,9 @@ function go(i){
  if(i===6){
   const b=make('button','Сменить тему');b.onclick=$('#theme').onclick;box.append(b);
   if(live){
+   if(renderDevices)renderDevices(box);
    const ca=make('a','Скачать сертификат центра (.cer)','btn');
-   ca.href='/kvas-ca.cer';ca.download='kvas-ca.cer';box.append(ca);
+   ca.href='/kvas/kvas-ca.cer';ca.download='kvas-ca.cer';box.append(ca);
    box.append(make('p','Перед установкой сравни SHA-256 с результатом kvas-webui certificate в SSH.'));
   }
  }
@@ -379,7 +385,7 @@ function plan(){
 }
 if(editor){
  $('#editor').hidden=false;
- $('footer').textContent='WebUI 0.5.0 · Правки через SSH';
+ $('footer').textContent='WebUI 0.6.0 · Правки через SSH';
  details[6][0][1]='Подтверждение в SSH';
  $('#add').onclick=()=>{
   const raw=$('#names').value.split(/\r?\n/).filter(s=>s.trim());
@@ -431,7 +437,7 @@ function search(){
 }
 $('input').oninput=search;$('#more').onclick=()=>{limit+=40;draw()};search();
 if(live){
- $('footer').textContent='WebUI 0.5.0 · Локальная панель';
+ $('footer').textContent='WebUI 0.6.0 · Локальная панель';
  details[6][0][1]='Правки в браузере';
  details[6].push(['Восстановление','Одна предыдущая версия списка']);
  $('#hint').textContent='Данные на момент снимка. Нажми «Обновить» для нового замера. Состояние интерфейса не гарантирует прохождение трафика.';
@@ -453,12 +459,48 @@ if(live){
  async function call(body){
   const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
   let r;
-  try{r=await fetch('/api',{method:'POST',cache:'no-store',headers:{'Content-Type':'text/plain','X-Kvas-Token':info.token},body,signal:ctrl.signal})}finally{clearTimeout(timer)}
+  try{r=await fetch('/kvas/api',{method:'POST',cache:'no-store',headers:{'Content-Type':'text/plain','X-Kvas-Token':info.token},body,signal:ctrl.signal})}finally{clearTimeout(timer)}
+  if(r.status===401){location.replace('/kvas/');throw Error('Сеанс завершён.')}
   if(r.status===409)throw Error('Другая операция уже выполняется. Обнови снимок чуть позже.');
   if(r.status===403)throw Error('Сеанс изменился. Перезагрузи страницу.');
   if(!r.ok)throw Error('Запрос отклонён. Проверь состояние панели.');
   return (await r.text()).trim();
  }
+ async function devices(box){
+  const area=make('section','');
+  area.id='devices';
+  box.append(area);
+  async function change(command,question){
+   if(!confirm(question))return;
+   try{
+    await call(command);
+    if(command==='logout'||command==='revoke-all')location.replace('/kvas/');
+    else{area.remove();devices(box)}
+   }catch(e){area.append(make('p',e.message))}
+  }
+  area.append(make('h2','Устройства и сеансы'));
+  const loading=make('p','Загрузка…');area.append(loading);
+  try{
+   const lines=(await call('devices')).split('\n');
+   loading.remove();
+   for(const line of lines){
+    const [id,client,issued,until,type,here]=line.split(' ');
+    const row=make('div','','line'),text=make('div','');
+    const title=client.replace('/',' · ')+(here==='here'?' · Этот браузер':'');
+    const date=n=>new Date(Number(n)*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+    text.append(make('b',title),make('p',(type==='trusted'?'Доверенный браузер':'Разовый вход')+' · '+id.slice(0,6)),
+      make('small','Вход '+date(issued)+' · До '+date(until)));
+    const btn=make('button',here==='here'?'Выйти':'Отозвать');
+    btn.onclick=()=>here==='here'?change('logout','Завершить сеанс на этом устройстве?'):change('revoke '+id,'Отозвать доступ для '+title+' ('+id.slice(0,6)+')?');
+    row.append(text,btn);area.append(row);
+   }
+   const all=make('button','Выйти на всех устройствах');
+   all.onclick=()=>change('revoke-all','Завершить все сеансы КВАС, включая текущий?');
+   area.append(all,make('p','Выход из Keenetic не завершает сеанс КВАС.'));
+  }catch(e){loading.textContent=e.message}
+ }
+ renderDevices=devices;
+ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
  async function run(action,data){
   if(busy)return;
   busy=true;accept.hidden=cancel.hidden=true;

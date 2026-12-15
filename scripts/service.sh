@@ -9,6 +9,7 @@ state=$base/state
 app=$base/current
 tls=/opt/etc/kvas-webui-tls
 run=/tmp/kvas-webui-service
+devices=/opt/etc/kvas-webui-devices
 cli=/opt/bin/kvas-webui
 init=/opt/etc/init.d/S99kvaswebui
 die(){ echo "ERROR: $*" >&2; exit 1; }
@@ -19,6 +20,48 @@ owned(){
     [ -d "$1" ] && [ ! -L "$1" ] &&
     ls -ldn "$1" | awk -v m="$2" 'NR==1{ok=($1==m && $3=="0")} END{exit !(NR==1 && ok)}'
 }
+check_devices(){
+    owned "$devices" drwx--x--x && [ -f "$devices/.managed" ] || die 'Unknown device directory'
+}
+slots(){
+    i=$2
+    while [ "$i" -le "$3" ]; do
+        file="$1/$i"
+        if [ ! -e "$file" ]; then
+            [ ! -L "$file" ] || die 'Unsafe session file'
+            : > "$file"
+            chown "$uid" "$file"
+        fi
+        [ ! -L "$file" ] && [ -f "$file" ] && ls -ldn "$file" | awk -v u="$uid" '$1=="-rw-------" && $2==1 && $3==u{ok=1} END{exit !ok}' || die 'Unsafe session permissions'
+        i=$((i+1))
+    done
+}
+sessions(){
+    action=${1:-list}
+    case "$action" in
+        list|revoke-all) ;;
+        revoke) case "${2:-}" in ''|*[!a-f0-9]*) die 'Expected session ID';; esac
+            [ "${#2}" = 16 ] || die 'Expected 16 characters' ;;
+        *) die 'Use devices list, devices revoke ID or devices revoke-all' ;;
+    esac
+    now=$(date +%s)
+    found=0
+    if [ -e "$devices" ]; then check_devices; slots "$devices" 1 12; fi
+    if [ -e "$run" ]; then safe_run; owned "$run/sessions" drwx--x--x || die 'Invalid session directory'; slots "$run/sessions" 13 24; fi
+    for file in "$devices"/[0-9]* "$run"/sessions/[0-9]*; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || continue
+        if [ "$action" = revoke-all ]; then : > "$file"; continue; fi
+        row=$(awk -v t="$now" 'NR==1 && length($1)==16 && $1~/^[a-f0-9]+$/ && $4~/^[0-9]+$/ && $4>t && $5~/^[a-zA-Z0-9\/-]+$/ {print $1,$5,"expires_unix=" $4}' "$file")
+        [ -n "$row" ] || continue
+        if [ "$action" = list ]; then
+            case "$file" in "$devices"/*) echo "trusted $row";; *) echo "session $row";; esac
+        elif [ "${row%% *}" = "$2" ]; then
+            : > "$file"; found=1
+        fi
+    done
+    [ "$action" != revoke ] || [ "$found" = 1 ] || die 'Session not found'
+    [ "$action" = list ] || echo 'Revoked'
+}
 safe_run(){
     owned "$run" drwx--x--x && owned "$run/private" drwx------ || die 'Unsafe runtime directory'
 }
@@ -26,7 +69,7 @@ alive(){
     [ -r "$run/private/$1.pid" ] || return 1
     read -r pid born < "$run/private/$1.pid" || return 1
     case "$pid" in ''|*[!0-9]*) return 1;; esac
-    [ -r "/proc/$pid/stat" ] && awk -v t="$born" '$22==t && $3!="Z"{live=1} END{exit !live}' "/proc/$pid/stat"
+    awk -v t="$born" '$22==t && $3!="Z"{live=1} END{exit !live}' 2>/dev/null < "/proc/$pid/stat"
 }
 remember(){
     awk 'NF>=22{print $1,$22}' "/proc/$2/stat" > "$run/private/$1.pid"
@@ -72,22 +115,32 @@ start(){
     case "$login" in ''|*[!a-zA-Z0-9_-]*) die 'Invalid user';; esac
     case "$ip" in ''|*[!0-9.]*) die 'Invalid IP';; esac
     openssl verify -purpose sslserver -CAfile "$tls/ca.pem" -verify_ip "$ip" "$tls/cert.pem" || die 'Check clock and TLS'
+    if [ ! -e "$devices" ]; then
+        mkdir "$devices"
+        touch "$devices/.managed"
+        chmod 711 "$devices"
+    fi
+    check_devices
+    slots "$devices" 1 12
     mkdir "$run" || die 'Cannot create runtime'
     mkdir "$run/private" "$run/www"
-    chmod 711 "$run" "$run/www"
+    mkdir "$run/sessions"
+    chmod 711 "$run" "$run/www" "$run/sessions"
+    slots "$run/sessions" 13 24
     (
         cd "$run"
         trap '' HUP
-        openssl x509 -in "$tls/ca.pem" -outform DER -out www/kvas-ca.cer
-        chmod 444 www/kvas-ca.cer
+        openssl x509 -in "$tls/ca.pem" -outform DER -out kvas-ca.cer
+        chmod 444 kvas-ca.cer
         printf 'https://%s:8787\n' "$ip" > origin
         echo "$login" > login
         openssl rand -hex 24 > token
         echo 0 > request
         echo '0 ready' > result
         if command -v mkfifo >/dev/null; then mkfifo wake; else mknod wake p; fi
+        cp "$app/login.html" login.html
         cp "$app/api.lua" api.lua
-        chmod 444 origin login result api.lua
+        chmod 444 login.html origin login result api.lua
         chown "$uid" request wake token
         chmod 600 request wake
         chmod 400 token
@@ -119,7 +172,7 @@ ssl.pemfile = "$tls/cert.pem"
 ssl.privkey = "$tls/key.pem"
 auth.backend = "htpasswd"
 auth.backend.htpasswd.userfile = "$run/users"
-auth.require = ("/" => ("method" => "basic", "realm" => "KVAS WebUI", "require" => "user=$login"))
+auth.require = ("/kvas/login" => ("method" => "basic", "realm" => "KVAS WebUI", "require" => "user=$login"))
 \$HTTP["remoteip"] != "${ip%.*}.0/24" { url.access-deny = ("") }
 magnet.attract-physical-path-to = ("$run/api.lua")
 CONF
@@ -142,27 +195,33 @@ CONF
             curl -q -sS --noproxy '*' --cacert "$tls/ca.pem" --max-time 6 --output private/response --write-out '%{http_code}' "$@"
         }
         url="https://$ip:8787"
-        [ "$(probe "$url/")" = 401 ] || die 'Authentication required'
-        [ "$(probe -H "@$run/private/headers" "$url/")" = 200 ] || die 'SHA512-crypt login check failed'
+        [ "$(probe "$url/kvas/")" = 200 ] && grep -q 'id="trust"' private/response && ! grep -Fq -f token private/response || die 'Public login check failed'
+        [ "$(probe "$url/kvas/api")" = 401 ] || die 'Authentication required'
+        [ "$(probe -H "@$run/private/headers" -H 'X-Kvas-Remember: no' --data '' -c private/jar "$url/kvas/login")" = 200 ] || die 'Login check failed'
+        sed '/^Authorization:/d' private/headers > private/session
+        mv private/session private/headers
+        [ "$(probe -b private/jar -H "@$run/private/headers" "$url/kvas/")" = 200 ] || die 'SHA512-crypt login check failed'
         grep -Fq -f token private/response || die 'Wrong instance'
-        [ "$(probe -H "@$run/private/headers" -H 'Content-Type: text/plain' --data status "$url/api")" = 200 ] &&
+        [ "$(probe -b private/jar -H "@$run/private/headers" -H 'Content-Type: text/plain' --data status "$url/kvas/api")" = 200 ] &&
         [ "$(cat private/response)" = '0 ready' ] || die 'API check failed'
         check=$(openssl rand -hex 16)
         printf '%s refresh\n' "$check" > private/probe
-        [ "$(probe -H "@$run/private/headers" -H 'Content-Type: text/plain' --data-binary @private/probe "$url/api")" = 202 ] ||
+        [ "$(probe -b private/jar -H "@$run/private/headers" -H 'Content-Type: text/plain' --data-binary @private/probe "$url/kvas/api")" = 202 ] ||
             die 'Cannot submit snapshot request'
         n=0
         while [ "$(cat result)" != "$check ok" ]; do
             alive worker && [ "$n" -lt 12 ] || die 'Worker did not refresh snapshot'
             sleep 1; n=$((n+1))
         done
-        echo 'HTTPS, login and refresh OK'
-        rm -f private/headers private/response private/probe
+        [ "$(probe -b private/jar -H "@$run/private/headers" -H 'Content-Type: text/plain' --data logout "$url/kvas/api")" = 200 ] || die 'Logout check failed'
+        [ "$(probe -b private/jar "$url/kvas/api")" = 401 ] || die 'Session revocation failed'
+        echo 'HTTPS, login, refresh and revocation OK'
+        rm -f private/headers private/response private/probe private/jar
         cp "$state/users" private/newuser
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.5.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.6.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -183,6 +242,7 @@ managed(){
 cmd=${1:-status}
 if [ "$cmd" != install ]; then managed; fi
 case "$cmd" in
+    devices) shift; sessions "$@" ;;
     menu)
         case "${2:-status}" in
             status|enable|disable) sh "$app/menu.sh" "${2:-status}" ;;
@@ -210,9 +270,10 @@ case "$cmd" in
             fi
             sh "$app/service.sh" status
         fi ;;
-    password) credentials; stop; start; menu_start ;;
+    password) credentials; stop; sessions revoke-all; start; menu_start ;;
     remove)
         stop
+        if [ -e "$devices" ]; then check_devices; rm -rf "$devices"; fi
         if [ -f "$init" ]; then grep -qx '# KVAS-WebUI managed' "$init" || die 'Unrelated init file'; rm "$init"; fi
         if [ "$(readlink "$cli" || :)" = "$init" ]; then rm "$cli"; fi
         rm -rf "$base/current" "$base/previous"
@@ -248,7 +309,7 @@ case "$cmd" in
         fi
         stage=$(mktemp -d "$base/stage.XXXXXX")
         trap 'rm -rf "$stage"' EXIT
-        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua; do cp "$here/$f" "$stage/$f"; done
+        for f in trial.sh edit.sh snapshot.sh worker.sh service.sh menu.sh api.lua login.html; do cp "$here/$f" "$stage/$f"; done
         sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
         if [ "$cmd" = install ]; then
             credentials
@@ -283,5 +344,5 @@ case "$cmd" in
                 esac
             fi
         fi ;;
-    *) die 'Use install, update SHA256, certificate, diagnose, menu, status, start, stop, restart, password or remove' ;;
+    *) die 'Use install, update SHA256, certificate, diagnose, menu, devices, status, start, stop, restart, password or remove' ;;
 esac
