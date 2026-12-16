@@ -2,7 +2,7 @@
 
 Бесплатная панель для [КВАС](https://github.com/qzeleza/kvas) на Keenetic с Entware. Независимый проект сообщества.
 
-## 0.8.0 · Предварительная версия
+## 0.9.0 · Предварительная версия
 
 [Установка и удаление](docs/service.md) · [Меню Keenetic](#меню-keenetic) · [Архивное расширение](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) · [Вид на телефоне](docs/phone.png)
 
@@ -12,7 +12,16 @@
 
 **Применение плана или восстановление вызывает `kvas update` и может временно прервать DNS и VPN.** Сохраните независимую копию списка. Никому не передавайте пароль панели.
 
-### Новое в 0.8.0
+### Новое в 0.9.0
+
+- Управление источниками рекламы и исключениями, ручная пересборка файла блокировки.
+- Проверка DNS, маршрута и внешних IP по кнопке. Пауза правила КВАС для WireGuard может направить трафик напрямую.
+- Локальная копия настроек, восстановление и обновление маршрутов.
+- Проверка версии на GitHub, установка с проверкой SHA-256 и возврат предыдущей версии панели.
+
+[Порядок проверки и ограничения](docs/service.md#новые-действия-090). На стенде Linux сетевые службы и ответы внешних сайтов имитировались. Проверка на реальном Keenetic ещё нужна.
+
+### Добавлено в 0.8.0
 
 - Панель по умолчанию создаёт маску поддоменов. Для охвата самого домена выберите «Домен и поддомены». Перед импортом резервной копии выберите «Как во вводе».
 - Предпросмотр показывает новые правила, повторы, ошибки и совпадения с текущим списком или планом. Можно отметить несколько доменов и масок для удаления.
@@ -55,8 +64,8 @@ kvas-webui menu status
 
 | Среда | Проверка |
 |---|---|
-| Keenetic MT7621, Entware mipselsf-k3.4, КВАС 1.1.8 release 2 | Версия 0.8.0 пока требует проверки на роутере. На 0.7.0 проверены переключение рекламы, импорт 101 записи и восстановление исходного списка с совпадением SHA-256. Автозапуск после перезагрузки пока не проверен |
-| Linux, lighttpd, Chromium | На 0.8.0 проверены вход по паролю, отзыв сеансов, установка, режимы импорта, групповое удаление, счётчик и переключатели на имитации служб КВАС, скачивание CA, обновление, откат при ошибке и удаление |
+| Keenetic MT7621, Entware mipselsf-k3.4, КВАС 1.1.8 release 2 | Версия 0.9.0 пока требует проверки на роутере. На 0.7.0 проверены переключение рекламы, импорт 101 записи и восстановление исходного списка с совпадением SHA-256. Автозапуск после перезагрузки пока не проверен |
+| Linux, lighttpd, Chromium | На 0.9.0 проверены вход по паролю, отзыв сеансов, установка, режимы импорта, групповое удаление, счётчик и переключатели на имитации служб КВАС, скачивание CA, обновление, откат при ошибке и удаление |
 | Домашняя сеть | IPv4 /24, доступ только из LAN. Не открывайте порт 8787 в интернет |
 
 ### Первая установка
@@ -64,7 +73,7 @@ kvas-webui menu status
 Сначала прочитайте [требования и настройку доверия](docs/service.md). В интерактивной SSH-консоли Entware под root выполните команду со своим LAN-адресом.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/0758d18c538c339647faf660962683c7f9cd4d36/install.sh -o "$f"; echo "2a95a6bb75fcbaec1e6eab7ff5552c2d7654d85e8a57fdccd323b09fb94b589e  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/a0ad08639f33cc8fca7b19492240e67f63777fa9/install.sh -o "$f"; echo "32c93aa41816cf071b4fd8d8ed57442014d5983c1c7e5bd3bf86f1cd4f58a805  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
 ```
 
 ### Обновление панели
@@ -72,10 +81,10 @@ kvas-webui menu status
 Дождитесь завершения всех операций КВАС. На время обновления будет перезапущена служба панели. IP, логин, пароль и действующий сертификат сохраняются.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/0758d18c538c339647faf660962683c7f9cd4d36/install.sh -o "$f"; echo "2a95a6bb75fcbaec1e6eab7ff5552c2d7654d85e8a57fdccd323b09fb94b589e  $f" | sha256sum -c -; sh "$f" update)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/a0ad08639f33cc8fca7b19492240e67f63777fa9/install.sh -o "$f"; echo "32c93aa41816cf071b4fd8d8ed57442014d5983c1c7e5bd3bf86f1cd4f58a805  $f" | sha256sum -c -; sh "$f" update)
 ```
 
-Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `2a95a6bb75fcbaec1e6eab7ff5552c2d7654d85e8a57fdccd323b09fb94b589e`.
+Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `32c93aa41816cf071b4fd8d8ed57442014d5983c1c7e5bd3bf86f1cd4f58a805`.
 
 ## Временная панель
 
