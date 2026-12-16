@@ -19,6 +19,7 @@ if [ "$1" = -q ]"""))
         item=d/name
         item.parent.mkdir(exist_ok=True,parents=True)
         item.write_text('# fixture\n')
+    (d/'adblock/ads.hosts.list').write_text('# comment\n0.0.0.0 ads.example\n\n  # ignored\n127.0.0.1 second.example\n')
     (d/'dnsmasq.conf').write_text('server=1.1.1.1\n')
     for name,body in [('pidof','case "$1" in dnsmasq) exit 0;; dnscrypt-proxy) grep -q 9153 '+td+'/dnsmasq.conf;; *) exit 1;; esac'),
                       ('init.d/S56dnsmasq','[ ! -f '+td+'/restartfail ] || { rm '+td+'/restartfail; exit 1; }'),
@@ -199,9 +200,20 @@ cmd_vpn_iptable_reset(){ :; }
                 assert 'AWG0' in tab.inner_text('#caption')
                 tab.click('#cancel')
                 tab.click('nav button[data-page="3"]')
+                before=(d/'run/panel.html').stat().st_mtime_ns
+                tab.click('#adcount')
+                tab.wait_for_selector('#adtotal:not(:empty)')
+                assert tab.inner_text('#adtotal').endswith(' 2')
+                assert before==(d/'run/panel.html').stat().st_mtime_ns
+                assert tab.get_by_role('switch').get_attribute('aria-checked')=='false'
                 tab.click('[data-action=adson]')
                 with tab.expect_navigation(): tab.click('#accept')
                 tab.wait_for_selector('[data-action=adsoff]')
+                assert tab.get_by_role('switch').get_attribute('aria-checked')=='true'
+                tab.click('nav button[data-page="4"]')
+                tab.get_by_role('switch').click()
+                tab.click('#cancel')
+                assert tab.get_by_role('switch').get_attribute('aria-checked')=='false'
                 tab.click('#options')
                 tab.wait_for_selector('#devices .line')
                 tab.on('dialog',lambda dialog:dialog.accept())
@@ -209,6 +221,30 @@ cmd_vpn_iptable_reset(){ :; }
                 tab.wait_for_selector('#user')
                 browser_login()
                 tab.click('#openList')
+                assert tab.input_value('#scope')=='mask'
+                tab.fill('#names','https://www.Example.org/path?q=1\n*.example.org\nпример.рф')
+                tab.click('#add')
+                assert 'Повторов 1' in tab.inner_text('#stats')
+                tab.click('#send')
+                assert tab.inner_text('#review')=='+*.example.org\n+*.xn--e1afmkfd.xn--p1ai'
+                tab.click('#cancel')
+                for _ in range(2): tab.locator('#changes button').first.click()
+                tab.select_option('#scope','both')
+                tab.fill('#names','www.test.example\n*.test.example')
+                tab.click('#add')
+                tab.click('#send')
+                assert tab.inner_text('#review')=='+test.example\n+*.test.example'
+                tab.click('#cancel')
+                for _ in range(2): tab.locator('#changes button').first.click()
+                tab.select_option('#scope','host')
+                tab.fill('#names','bad..host\n*.good.example')
+                tab.click('#add')
+                assert 'Ошибок 1' in tab.inner_text('#stats') and tab.is_disabled('#send')
+                tab.fill('#names','*.www.good.example')
+                tab.click('#add')
+                assert '+ good.example' in tab.inner_text('#changes')
+                tab.locator('#changes button').click()
+                tab.select_option('#scope','keep')
                 tab.set_input_files('#import',dict(name='domains.txt',mimeType='text/plain',buffer=b'# note\nbase.example\ntest.example\ntest.example\n'))
                 tab.wait_for_selector('#changes .line')
                 assert tab.locator('#changes .line').count()==1
@@ -221,10 +257,38 @@ cmd_vpn_iptable_reset(){ :; }
                 with tab.expect_navigation(): tab.click('#accept')
                 assert hosts.read_text()=='base.example\ntest.example\n'
                 assert tab.locator('#list b').count()==2
+                assert tab.input_value('#scope')=='keep'
+                tab.check('#all')
+                tab.fill('input[type=search]','test.example')
+                assert tab.is_checked('#all')
+                tab.uncheck('#all')
+                tab.click('#deleteSelected')
+                tab.click('#send')
+                assert tab.inner_text('#review')=='-base.example'
+                tab.click('#cancel')
+                tab.locator('#changes button').click()
+                tab.fill('input[type=search]','')
+                tab.check('#all')
+                tab.click('#deleteSelected')
+                tab.click('#send')
+                assert 'Нельзя удалить' in tab.text_content('#caption') and tab.is_hidden('#accept')
+                tab.click('#cancel')
+                tab.fill('#names','new.example')
+                tab.click('#add')
+                tab.click('#send')
+                assert tab.inner_text('#review')=='-base.example\n-test.example\n+new.example'
+                with tab.expect_navigation(): tab.click('#accept')
+                assert hosts.read_text()=='new.example\n'
+                tab.set_viewport_size({'width':320,'height':720})
+                for page in (1,2,3,4):
+                    tab.evaluate('i=>go(i)',page)
+                    assert tab.evaluate('document.documentElement.scrollWidth')<=320,page
+                tab.set_viewport_size({'width':1280,'height':850})
                 tab.click('nav button[data-page="6"]')
                 tab.click('#restore')
                 with tab.expect_navigation(): tab.click('#accept')
-                assert hosts.read_text()=='base.example\n'
+                assert hosts.read_text()=='base.example\ntest.example\n'
+                job('apply',base()+'\n-test.example')
                 with tab.expect_navigation(): tab.click('#refresh')
                 tab.set_viewport_size({'width':320,'height':720})
                 assert tab.evaluate('document.documentElement.scrollWidth')<=320

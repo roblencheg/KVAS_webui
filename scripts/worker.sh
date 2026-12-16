@@ -33,6 +33,12 @@ while IFS= read -r signal <&3; do
     outcome=ok
     case "$action" in
         refresh) ;;
+        adcount)
+            ads=/opt/etc/adblock/ads.hosts.list
+            outcome=unavailable
+            if [ -f "$ads" ] && [ ! -L "$ads" ] && count=$(grep -cE '^[[:space:]]*[^#[:space:]]+[[:space:]]+[^#[:space:]]+' "$ads" || [ "$?" = 1 ]); then
+                case "$count" in ''|*[!0-9]*) ;; *) outcome=count-$count;; esac
+            fi ;;
         adson|adsoff|dnson|dnsoff|vpn)
             if sh "$app/control.sh" "$action" private/input > private/log 2>&1; then
                 outcome=ok
@@ -55,7 +61,7 @@ while IFS= read -r signal <&3; do
             fi ;;
         *) outcome=invalid ;;
     esac
-    if ! snapshot; then outcome="${outcome}-snapshot"; fi
+    if [ "$action" != adcount ] && ! snapshot; then outcome="${outcome}-snapshot"; fi
     printf '%s %s\n' "$id" "$outcome" > private/reply
     chmod 444 private/reply
     mv -f private/reply result

@@ -143,7 +143,7 @@ local state = read("result")
 if body == "status" then return reply(200, state) end
 local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")
 if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n]") then return 400 end
-if action == "refresh" then
+if action == "refresh" or action == "adcount" then
     if data ~= "" then return 400 end
 elseif action=="adson" or action=="adsoff" or action=="dnson" or action=="dnsoff" or action=="vpn" then
     local hash, value = data:match("^([0-9a-f]+)%.([a-zA-Z0-9]+)$")
