@@ -152,6 +152,13 @@ cat > "$lock/icons/kvas-menu-050.js" <<'JS'
   place();
 })();
 JS
+endpoint=/opt/etc/kvas-webui/state/keendns
+if [ -s "$endpoint" ]; then
+    read -r mode host < "$endpoint"
+    case "$host" in ''|*[!a-z0-9.-]*) fail 'Invalid menu host';; esac
+    sed "s|https://192.168.1.1:8787/|https://$host/kvas/|" "$lock/icons/kvas-menu-050.js" > "$lock/link"
+    mv "$lock/link" "$lock/icons/kvas-menu-050.js"
+fi
 sed 's|</body>|<script defer src="/assets/images/favicon/kvas-menu-050.js"></script></body>|' "$page" > "$lock/index.html"
 grep -Fq 'kvas-menu-050.js' "$lock/index.html" || fail 'Missing link'
 chmod 711 "$lock"

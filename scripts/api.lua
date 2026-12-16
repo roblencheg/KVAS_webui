@@ -21,10 +21,22 @@ end
 -- Nothing private resides in the public document root.
 local path = r.req_attr["uri.path"]
 local method = r.req_attr["request.method"]
-local origin = read("origin")
+local proxy = tostring(r.req_attr["request.server-port"]) == "8788"
+local origin = read(proxy and "proxy-origin" or "origin")
+if proxy then
+    local host=h["Host"] or ""
+    local proto=h["X-Forwarded-Proto"]
+    local hostok = "https://"..host==origin
+    -- Only a fixed loopback upstream name may replace the external Host.
+    local rewritten = host=="127.0.0.1:8788" or host=="localhost:8788"
+    if path=="/kvas/probe" and method=="GET" then
+        return reply(200,read("probe-id").." "..(hostok and "domain" or rewritten and "loopback" or "unknown").." "..(proto=="https" and "https" or "unconfirmed"))
+    end
+    if not (hostok or rewritten) or proto~="https" then return 403 end
+end
 r.resp_header["Referrer-Policy"] = "no-referrer"
 r.resp_header["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-if "https://" .. (h["Host"] or "") ~= origin then return 403 end
+if not proxy and "https://" .. (h["Host"] or "") ~= origin then return 403 end
 if path=="/" and method=="GET" then
     r.resp_header["Location"]="/kvas/"
     return 303
@@ -45,7 +57,7 @@ local function random(n)
     return lighty.c.hexenc(v):lower()
 end
 local function sha(v)
-    return assert(lighty.c.md("sha256",v.."|"..read("users"))):lower()
+    return assert(lighty.c.md("sha256",(proxy and origin.."|" or "")..v.."|"..read("users"))):lower()
 end
 -- Only fixed filenames. The private /opt directory is writable by root only.
 local function filename(i)
@@ -104,14 +116,14 @@ if path=="/kvas/" and method=="GET" then
     return html("panel.html")
 end
 if not slot then return reply(401,"expired") end
-if path=="/kvas/kvas-ca.cer" and method=="GET" then
+if not proxy and path=="/kvas/kvas-ca.cer" and method=="GET" then
     r.resp_header["Content-Type"]="application/pkix-cert"
     r.resp_body.set(read("kvas-ca.cer","*a"))
     return 200
 end
 if path~="/kvas/api" then return 404 end
 if method ~= "POST"
-    or h["Content-Type"] ~= "text/plain" or h["Origin"] ~= read("origin")
+    or h["Content-Type"] ~= "text/plain" or h["Origin"] ~= origin
     or h["X-Kvas-Token"] ~= read("token") then return 403 end
 local b = r.req_body
 if b.len < 1 or b.len > 16450 then return 400 end

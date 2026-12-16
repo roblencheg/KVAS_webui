@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
     mock=script.replace('PATH=/opt/bin:',f'PATH={tmp}:/opt/bin:').replace('$(id -u)','0').replace('/usr/share/htdocs_',str(web)).replace('/proc/self/mountinfo',tmp+'/mountinfo').replace('lock=/tmp/',f'lock={tmp}/').replace('$(cat /opt/etc/kvas-webui/state/ip)','192.168.1.1').replace('/opt/etc/init.d/S99kvaswebui','true').replace('sleep 120 &','sleep 0.1 &')
     mock=mock.replace('guard=/tmp/',f'guard={tmp}/').replace('pref=/opt/etc/kvas-webui/state/menu.sha256',f'pref={tmp}/pref')
     mock=mock.replace('sh /opt/etc/kvas-webui/current/service.sh status','true').replace('$3=="0"',f'$3=="{os.getuid()}"')
+    mock=mock.replace('/opt/etc/kvas-webui/state/keendns',tmp+'/keendns')
     (d/'menu.sh').write_text(mock)
     (d/'mount').write_text('''#!/bin/sh
 set -e
@@ -59,7 +60,9 @@ echo "off $1" >>events
     run('start',False)
     assert mi.read_text()==initial
     page.write_text(orig)
+    (d/'keendns').write_text('dual kvas.test.keenetic.pro\n')
     run('start')
+    assert 'https://kvas.test.keenetic.pro/kvas/' in (icons/'kvas-menu-050.js').read_text()
     assert 'index=ours' in run('status')
     run('disable')
     run('start')

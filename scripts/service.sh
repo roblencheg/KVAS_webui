@@ -103,18 +103,129 @@ stop(){
     done
     rm -rf "$run"
 }
+kdfile=$state/keendns
+kdvalid(){
+    [ "${#1}" -le 253 ] && printf '%s\n' "$1" | grep -Eq '^kvas\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.keenetic\.(pro|link|name)$' &&
+    case "$1" in *[!a-z0-9.-]*) false;; *) true;; esac
+}
+kdload(){
+    mode=off
+    host=
+    if [ -f "$kdfile" ]; then
+        read -r mode host < "$kdfile"
+        case "$mode" in dual|only) ;; *) die 'Invalid KeenDNS mode';; esac
+        kdvalid "$host" || die 'Invalid KeenDNS name'
+    fi
+}
+kdprobe(){
+    result=$(curl -q -fsS --noproxy '*' --max-time 8 --resolve "$host:443:$ip" "https://$host/kvas/probe") || return 1
+    case "$result" in
+        "$(cat "$run/probe-id") "*) echo "Proxy headers: ${result#* }" | cut -c1-60 ;;
+        *) echo 'Wrong proxy instance' >&2; return 1 ;;
+    esac
+    case "$result" in
+        "$(cat "$run/probe-id") domain https"|"$(cat "$run/probe-id") loopback https") return 0;;
+        *) echo 'Check proxy Host and X-Forwarded-Proto' >&2; return 1;;
+    esac
+}
+kddns(){
+    nslookup "$host" "$ip" | awk -v ip="$ip" '
+        /^Name:/{a=1;next}
+        a && /^Address/{if ($NF==ip || $3==ip || $2==ip) ok=1; else bad=1}
+        END{exit !(ok && !bad)}'
+}
+kdname(){
+    host=${1:-$host}
+    if [ -z "$host" ]; then
+        host=$(if command -v timeout >/dev/null; then timeout 5 openssl s_client -connect "$ip:443" -servername my.keenetic.net </dev/null 2>/dev/null; fi |
+            openssl x509 -noout -ext subjectAltName 2>/dev/null |
+            tr ',' '\n' | sed -n 's/^[[:space:]]*DNS:\*\./kvas./p' | head -n1)
+    fi
+    if [ -z "$host" ] && [ -f /opt/etc/hosts ]; then
+        host=$(awk -v ip="$ip" '$1==ip && $2~/^kvas[.]/ {print $2}' /opt/etc/hosts)
+    fi
+    kdvalid "$host" || die 'Use keendns enable kvas.NAME.keenetic.pro'
+    echo "Checking https://$host/"
+    curl -q -sS --noproxy '*' --max-time 8 --resolve "$host:443:$ip" -o /dev/null "https://$host/" || die 'KeenDNS TLS failed'
+}
+kddrop=/opt/etc/dnsmasq.d/kvas-webui.dnsmasq
+kdinit=/opt/etc/init.d/S56dnsmasq
+kdremove(){
+    [ -f "$state/dns.sha256" ] || return 0
+    if [ ! -L "$kddrop" ] && [ -f "$kddrop" ] &&
+        [ "$(sha256sum "$kddrop" | cut -d' ' -f1)" = "$(cat "$state/dns.sha256")" ]; then
+        rm "$kddrop"
+        "$kdinit" restart || { echo 'DNS restart failed' >&2; return 1; }
+    else
+        echo 'DNS file changed. Leaving it untouched.' >&2
+    fi
+    rm -f "$state/dns.sha256"
+}
+kdsetup(){
+    kdload
+    ip=$(cat "$state/ip")
+    kdname "${1:-}"
+    if kddns; then echo 'Local DNS already configured'; return 0; fi
+    [ "$mode" = off ] && [ -x "$kdinit" ] && [ ! -e "$kddrop" ] && [ ! -L "$kddrop" ] &&
+        grep -Fxq 'conf-dir=/opt/etc/dnsmasq.d/,*.dnsmasq' /opt/etc/dnsmasq.conf || die 'Check existing DNS configuration'
+    (set -C; printf '# KVAS WebUI managed\nlocal=/%s/\naddress=/%s/%s\n' "$host" "$host" "$ip" > "$kddrop")
+    trap 'rm -f "$kddrop" "$state/dns.sha256"' EXIT
+    trap 'exit 1' INT TERM HUP
+    dnsmasq --test -C /opt/etc/dnsmasq.conf
+    sha256sum "$kddrop" | cut -d' ' -f1 > "$state/dns.sha256"
+    trap kdremove EXIT
+    "$kdinit" restart
+    sleep 3
+    kddns || die 'Local DNS check failed'
+    trap - EXIT INT TERM HUP
+    echo 'Local DNS configured'
+}
+kdchange(){
+    kdload
+    ip=$(cat "$state/ip")
+    next=$1
+    case "$next" in
+        dual)
+            kdname "${2:-}"
+            kddns || die 'Expected local DNS A only. Check dnsmasq and AAAA.' ;;
+        only)
+            [ "$mode" = dual ] || die 'Enable and test dual mode first'
+            kddns && kdprobe || die 'Proxy check failed' ;;
+        off) [ "$mode" != off ] || return 0 ;;
+    esac
+    mkdir "$state/kd.lock" || die 'KeenDNS change in progress'
+    trap 'rm -rf "$state/kd.lock"' EXIT
+    if [ -f "$kdfile" ]; then cp "$kdfile" "$state/kd.lock/old"; fi
+    if [ "$next" != off ]; then printf '%s %s\n' "$next" "$host" > "$state/kd.lock/new"; fi
+    stop
+    kdrestore(){
+        trap - EXIT INT TERM HUP
+        if [ -f "$state/kd.lock/old" ]; then mv "$state/kd.lock/old" "$kdfile"; else rm -f "$kdfile"; fi
+        rm -rf "$state/kd.lock"
+        echo 'Restoring previous WebUI mode' >&2
+        sh "$app/service.sh" restart || echo 'Restore failed. Check kvas-webui status.' >&2
+    }
+    trap kdrestore EXIT
+    trap 'exit 1' INT TERM HUP
+    if [ "$next" = off ]; then rm -f "$kdfile"; else mv "$state/kd.lock/new" "$kdfile"; fi
+    sh "$app/service.sh" start
+    trap - EXIT INT TERM HUP
+    rm -rf "$state/kd.lock"
+    echo "KeenDNS mode=$next"
+}
 start(){
+    kdload
     if [ -e "$run" ]; then
         safe_run
         if alive worker && alive web; then echo 'Already running'; return; fi
         stop
     fi
-    owned "$tls" drwx------ || die 'Check TLS directory'
+    [ "$mode" = only ] || owned "$tls" drwx------ || die 'Check TLS directory'
     ip=$(cat "$state/ip")
     login=$(cut -d: -f1 "$state/users")
     case "$login" in ''|*[!a-zA-Z0-9_-]*) die 'Invalid user';; esac
     case "$ip" in ''|*[!0-9.]*) die 'Invalid IP';; esac
-    openssl verify -purpose sslserver -CAfile "$tls/ca.pem" -verify_ip "$ip" "$tls/cert.pem" || die 'Check clock and TLS'
+    [ "$mode" = only ] || openssl verify -purpose sslserver -CAfile "$tls/ca.pem" -verify_ip "$ip" "$tls/cert.pem" || die 'Check clock and TLS'
     if [ ! -e "$devices" ]; then
         mkdir "$devices"
         touch "$devices/.managed"
@@ -130,9 +241,23 @@ start(){
     (
         cd "$run"
         trap '' HUP
-        openssl x509 -in "$tls/ca.pem" -outform DER -out kvas-ca.cer
-        chmod 444 kvas-ca.cer
-        printf 'https://%s:8787\n' "$ip" > origin
+        url="https://$ip:8787"
+        if [ "$mode" != only ]; then
+            openssl x509 -in "$tls/ca.pem" -outform DER -out kvas-ca.cer
+            chmod 444 kvas-ca.cer
+            echo "$url" > origin
+            chmod 444 origin
+        fi
+        if [ "$mode" != off ]; then
+            echo "https://$host" > proxy-origin
+            openssl rand -hex 16 > probe-id
+            chmod 444 proxy-origin probe-id
+            # At ordinary dual-mode boot the local TLS endpoint must remain
+            # usable even when KeenDNS has not yet acquired its certificate.
+            if [ "$mode" = only ] || [ -d "$state/kd.lock" ]; then
+                url="https://$host"
+            fi
+        fi
         echo "$login" > login
         openssl rand -hex 24 > token
         echo 0 > request
@@ -141,7 +266,7 @@ start(){
         cp "$app/login.html" login.html
         cp "$app/login-response.lua" login-response.lua
         cp "$app/api.lua" api.lua
-        chmod 444 login-response.lua login.html origin login result api.lua
+        chmod 444 login-response.lua login.html login result api.lua
         chown "$uid" request wake token
         chmod 600 request wake
         chmod 400 token
@@ -149,16 +274,32 @@ start(){
         secret=$(openssl rand -hex 20)
         printf '%s:' "$login" > users
         printf '%s\n' "$secret" | openssl passwd -6 -stdin >> users
-        printf 'Authorization: Basic %s\nX-Kvas-Token: %s\nOrigin: https://%s:8787\n' \
-            "$(printf '%s:%s' "$login" "$secret" | openssl base64 -A)" "$(cat token)" "$ip" > private/headers
+        printf 'Authorization: Basic %s\nX-Kvas-Token: %s\nOrigin: %s\n' \
+            "$(printf '%s:%s' "$login" "$secret" | openssl base64 -A)" "$(cat token)" "$url" > private/headers
         unset secret
         chown "$uid" users
         chmod 400 users
-        cat > private/light.conf <<CONF
-server.modules = ("mod_access","mod_openssl","mod_auth","mod_authn_file","mod_magnet")
-server.username = "nobody"
+        if [ "$mode" = only ]; then
+            printf '%s\n' 'server.bind = "127.0.0.1"' 'server.port = 8788' > private/light.conf
+        else
+            cat > private/light.conf <<CONF
 server.bind = "$ip"
 server.port = 8787
+server.modules += ("mod_openssl")
+ssl.engine = "enable"
+ssl.pemfile = "$tls/cert.pem"
+ssl.privkey = "$tls/key.pem"
+\$SERVER["socket"] == "$ip:8787" {
+    \$HTTP["remoteip"] != "${ip%.*}.0/24" { url.access-deny = ("") }
+}
+CONF
+            if [ "$mode" = dual ]; then
+                echo '$SERVER["socket"] == "127.0.0.1:8788" { ssl.engine = "disable" }' >> private/light.conf
+            fi
+        fi
+        cat >> private/light.conf <<CONF
+server.modules += ("mod_access","mod_auth","mod_authn_file","mod_magnet")
+server.username = "nobody"
 server.document-root = "$run/www"
 server.follow-symlink = "disable"
 server.stat-cache-engine = "disable"
@@ -168,13 +309,9 @@ server.max-request-size = 24
 server.errorlog = "/dev/null"
 index-file.names = ("index.html")
 mimetype.assign = (".cer" => "application/pkix-cert", ".html" => "text/html; charset=utf-8")
-ssl.engine = "enable"
-ssl.pemfile = "$tls/cert.pem"
-ssl.privkey = "$tls/key.pem"
 auth.backend = "htpasswd"
 auth.backend.htpasswd.userfile = "$run/users"
 auth.require = ("/kvas/login" => ("method" => "basic", "realm" => "KVAS WebUI", "require" => "user=$login"))
-\$HTTP["remoteip"] != "${ip%.*}.0/24" { url.access-deny = ("") }
 magnet.attract-physical-path-to = ("$run/api.lua")
 magnet.attract-response-start-to = ("$run/login-response.lua")
 CONF
@@ -194,9 +331,18 @@ CONF
         alive web || { cat private/start.log; die 'Cannot bind panel. Stop the trial first.'; }
         awk -v u="$uid" '/^Uid:/{ok=($3==u)} END{exit !ok}' "/proc/$pid/status" || die 'Server UID'
         probe(){
+            if [ "$url" = "https://$host" ]; then
+                curl -q -sS --noproxy '*' --resolve "$host:443:$ip" --max-time 8 --output private/response --write-out '%{http_code}' "$@"
+                return
+            fi
             curl -q -sS --noproxy '*' --cacert "$tls/ca.pem" --max-time 6 --output private/response --write-out '%{http_code}' "$@"
         }
-        url="https://$ip:8787"
+        if [ "$url" = "https://$host" ]; then
+            kdprobe || die 'KeenDNS proxy verification failed'
+            if [ "$mode" = dual ]; then
+                curl -q -fsS --noproxy '*' --max-time 6 --cacert "$tls/ca.pem" "https://$ip:8787/kvas/" | grep -q 'id="trust"' || die 'Fallback TLS failed'
+            fi
+        fi
         [ "$(probe "$url/kvas/")" = 200 ] && grep -q 'id="trust"' private/response && ! grep -Fq -f token private/response || die 'Public login check failed'
         [ "$(probe -D private/denied --data '' "$url/kvas/login")" = 403 ] &&
         grep -iq '^X-Kvas-Login: denied' private/denied &&
@@ -231,7 +377,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 1.0.0-rc2 OK  $url/  user=$login"
+        echo "KVAS WebUI 1.0.0-rc3 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -252,6 +398,26 @@ managed(){
 cmd=${1:-status}
 if [ "$cmd" != install ]; then managed; fi
 case "$cmd" in
+    keendns)
+        case "${2:-status}" in
+            setup) kdsetup "${3:-}" ;;
+            enable) kdchange dual "${3:-}" ;;
+            disable) kdchange off ;;
+            only) kdchange only ;;
+            status|diagnose)
+                kdload
+                echo "KeenDNS mode=$mode host=$host"
+                if [ "$mode" != off ]; then
+                    echo "https://$host/kvas/"
+                    if [ "${2:-}" = diagnose ]; then
+                        ip=$(cat "$state/ip")
+                        kddns || die 'Check DNS A and AAAA'
+                        kdprobe || die 'Check KeenDNS proxy'
+                        echo 'DNS and HTTPS proxy OK'
+                    fi
+                fi ;;
+            *) die 'Use keendns setup [domain], enable [domain], only, disable, status or diagnose' ;;
+        esac ;;
     devices) shift; sessions "$@" ;;
     menu)
         case "${2:-status}" in
@@ -283,11 +449,12 @@ case "$cmd" in
     password) credentials; stop; sessions revoke-all; start; menu_start ;;
     remove)
         stop
+        kdremove
         if [ -e "$devices" ]; then check_devices; rm -rf "$devices"; fi
         if [ -f "$init" ]; then grep -qx '# KVAS-WebUI managed' "$init" || die 'Unrelated init file'; rm "$init"; fi
         if [ "$(readlink "$cli" || :)" = "$init" ]; then rm "$cli"; fi
         rm -rf "$base/current" "$base/previous"
-        rm -f "$state/users" "$state/menu.sha256"
+        rm -f "$kdfile" "$state/users" "$state/menu.sha256"
         echo "Service removed. TLS and recovery data retained in $tls and $state" ;;
     rollback)
         old=$base/previous
@@ -370,5 +537,5 @@ case "$cmd" in
                 esac
             fi
         fi ;;
-    *) die 'Use install, update SHA256, rollback, certificate, diagnose, menu, devices, status, start, stop, restart, password or remove' ;;
+    *) die 'Use install, update SHA256, rollback, certificate, diagnose, keendns, menu, devices, status, start, stop, restart, password or remove' ;;
 esac

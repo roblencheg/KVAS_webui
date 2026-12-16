@@ -43,7 +43,7 @@ if [ "$1" = -q ]"""))
     *generate_204*) echo 204;exit;;
     *raw.githubusercontent.com*) for dest do :;done
     case "$*" in
-    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc3 test\\nexit 1\\n' > "$dest";;
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc4 test\\nexit 1\\n' > "$dest";;
     *broken*) exit 22;;
     *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
     *79"""))
@@ -118,7 +118,7 @@ cmd_vpn_iptable_reset(){ :; }
         service('install')
         if old:
             login()
-            assert 'WebUI 0.9.0' in http()
+            assert any(v in http() for v in ('WebUI 0.9.0','WebUI 1.0.0-rc2'))
             print('Before upgrade',len(http().encode()),flush=True)
             stage('scripts')
             service('update')
@@ -130,6 +130,107 @@ cmd_vpn_iptable_reset(){ :; }
             print('Upgrade and large response OK')
             sys.exit(0)
 
+        if os.getenv('KVAS_PROXY_TEST'):
+            import http.client as client, http.server as web, threading, ssl, socket
+            name='kvas.test.keenetic.pro'
+            (d/'nslookup').write_text('#!/bin/sh\necho "Name: $1"\necho "Address 1: 127.0.0.1"\n')
+            (d/'nslookup').chmod(0o700)
+            (d/'hosts').write_text('127.0.0.1 '+name+'\n')
+            subprocess.run(['openssl','req','-new','-x509','-newkey','rsa:2048','-nodes','-keyout',str(d/'test.key'),'-out',str(d/'test.pem'),'-subj','/CN='+name,'-addext','subjectAltName=DNS:'+name],check=True,stderr=subprocess.DEVNULL)
+            class Proxy(web.BaseHTTPRequestHandler):
+                proto='https'
+                def log_message(self,*args): pass
+                def do_GET(self):
+                    body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+                    headers=dict(self.headers)
+                    headers['X-Forwarded-Proto']=self.proto
+                    try:
+                        conn=client.HTTPConnection('127.0.0.1',8788,timeout=4)
+                        conn.request(self.command,self.path,body,headers)
+                        res=conn.getresponse()
+                        data=res.read()
+                    except OSError:
+                        self.send_error(502)
+                        return
+                    self.send_response(res.status)
+                    for key,value in res.getheaders():
+                        if key.lower() not in ('connection','transfer-encoding','content-length'):
+                            self.send_header(key,value)
+                    self.send_header('Content-Length',str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    conn.close()
+                do_POST=do_GET
+            server=web.ThreadingHTTPServer(('127.0.0.1',0),Proxy)
+            ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(d/'test.pem',d/'test.key')
+            server.socket=ctx.wrap_socket(server.socket,server_side=True)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            port=str(server.server_port)
+            (d/'curl').write_text((d/'curl').read_text().replace('exec /usr/bin/curl',f'exec /usr/bin/curl --connect-to {name}:443:127.0.0.1:{port} --cacert {d}/test.pem'))
+            def kd(*args,fail=False):
+                r=subprocess.run([str(d/'bin-kvas-webui'),'keendns',*args],capture_output=True,text=True,env=dict(os.environ,fixtures=td),timeout=65)
+                print(args,r.stdout,r.stderr,flush=True)
+                assert bool(r.returncode)==fail
+            kd('enable','kvas.bad.keenetic.pro/evil',fail=True)
+            (d/'dnsmasq.d').mkdir()
+            (d/'dnsmasq.conf').write_text('conf-dir='+td+'/dnsmasq.d/,*.dnsmasq\n')
+            (d/'dnsmasq').write_text('#!/bin/sh\nexit 0\n')
+            (d/'dnsmasq').chmod(0o700)
+            dnsfile=d/'dnsmasq.d/kvas-webui.dnsmasq'
+            (d/'nslookup').write_text('#!/bin/sh\necho "Name: $1"\necho "Address 1: 127.0.0.1"\nif [ ! -f '+str(dnsfile)+' ]; then echo "Address 2: 2001:db8::1"; fi\n')
+            (d/'restartfail').touch()
+            kd('setup',name,fail=True)
+            assert not dnsfile.exists()
+            kd('setup',name)
+            assert 'local=/'+name+'/' in dnsfile.read_text()
+            kd('setup',name)
+            kd('enable')
+            kd('diagnose')
+            login()
+            assert 'data-token=' in http()
+            front=['curl','-q','-sS','--noproxy','*','--connect-to',name+':443:127.0.0.1:'+port,'--cacert',str(d/'test.pem'),'-w','%{http_code}']
+            def request(*args):
+                return subprocess.check_output(front+list(args)).decode()
+            baseurl='https://'+name+'/kvas/'
+            assert 'id="trust"' in request(baseurl)
+            assert request(baseurl+'api').endswith('401')
+            assert request('-H','Host: other.test',baseurl).endswith('403')
+            def signin(origin):
+                return request('-u','operator:testpassword1234','-H','Origin: '+origin,'-H','X-Kvas-Remember: yes','-c',str(d/'new.jar'),'--data','',baseurl+'login')
+            assert signin(url).endswith('403')
+            assert signin('https://'+name).endswith('200')
+            assert 'data-token=' in request('-b',str(d/'new.jar'),baseurl)
+            token=re.search('data-token="([0-9a-f]+)"',http())[1]
+            def api(body,origin='https://'+name):
+                return request('-b',str(d/'new.jar'),'-H','Content-Type: text/plain','-H','Origin: '+origin,'-H','X-Kvas-Token: '+token,'--data-binary',body,baseurl+'api')
+            assert api('status',url).endswith('403')
+            assert api('status').endswith('200')
+            for sign in ['+','-']:
+                ident=secrets.token_hex(16)
+                assert api(ident+' apply\n'+base()+'\n'+sign+'probe.example')==ident+'202'
+                for _ in range(100):
+                    if api('status')==ident+' saved200': break
+                    time.sleep(.1)
+                else: raise RuntimeError('proxy apply timeout')
+                assert ('probe.example' in hosts.read_text())==(sign=='+')
+            Proxy.proto='http'
+            assert request(baseurl).endswith('403')
+            Proxy.proto='https'
+            kd('only')
+            assert 'data-token=' in request('-b',str(d/'new.jar'),baseurl)
+            with socket.socket() as sock: assert sock.connect_ex(('127.0.0.1',8787))!=0
+            kd('disable')
+            assert 'data-token=' in http()
+            Proxy.proto='http'
+            kd('enable',fail=True)
+            assert 'data-token=' in http()
+            assert not (d/'kvas-webui/state/keendns').exists()
+            service('remove')
+            assert not dnsfile.exists()
+            server.shutdown()
+            print('KeenDNS tests OK')
+            sys.exit(0)
         service('status')
         def menu(action,expected=0):
             result=subprocess.run([str(d/'bin-kvas-webui'),'menu',action],text=True,capture_output=True)
@@ -213,7 +314,7 @@ cmd_vpn_iptable_reset(){ :; }
         assert task('probe')[0]['code']=='200'
         assert task('lookup','ads.example')['ads']=='yes'
         assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
-        assert task('checkui')['version']=='1.0.0-rc3'
+        assert task('checkui')['version']=='1.0.0-rc4'
         job('upgrade','0'*64,'failed')
         job('upgrade',task('checkui')['digest'],'restarting')
         time.sleep(4)
@@ -368,7 +469,7 @@ cmd_vpn_iptable_reset(){ :; }
                 tab.get_by_text('Показать журнал',exact=True).click()
                 tab.get_by_text('Подготовка архива',exact=False).wait_for()
                 tab.get_by_text('Проверить обновления',exact=True).click()
-                tab.get_by_text('Установить 1.0.0-rc3',exact=True).wait_for()
+                tab.get_by_text('Установить 1.0.0-rc4',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')
