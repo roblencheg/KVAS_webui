@@ -219,6 +219,16 @@ dialog .actions{justify-content:end;margin-bottom:0}
 .tools button,.tools a{margin:6px 10px 6px 0}
 .toolrow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #8195ac33;padding:6px 0}
 .toolrow input,.toolrow span{min-width:0;flex:1}.toolrow button{flex:none;margin-right:0}
+.tools .point{border:1px solid var(--line);padding:16px;background:var(--input);border-radius:5px;margin:12px 0}
+.tools .point summary{cursor:pointer;color:var(--blue);margin-bottom:8px}
+.tools details,.tools .point p{margin:8px 0}
+#details .tools button{display:inline-flex;margin:6px 10px 6px 0;min-height:38px;padding:8px 14px}
+#details .toolrow button{margin-right:0}
+.good{color:var(--ok)}.inactive{color:var(--soft)}
+.good:before,.inactive:before{content:"● ";font-size:12px}
+.tools .source{display:block;font-size:14px;color:var(--soft);cursor:pointer}
+.tools .source summary{color:var(--ink);font-size:16px}
+@media(max-width:580px){#details .tools button{margin-right:0;width:100%}#details .toolrow button{width:auto}.tools .point{padding:12px}.toolrow{gap:7px}#details .tools{margin-top:16px}.tools h3{margin:14px 0 8px}}
 </style>
 HTML
 if [ "$panel" = 1 ]; then
@@ -229,7 +239,7 @@ fi
 printf '<div hidden id="snapshot" data-metrics="%s" data-panel="%s" data-token="%s" data-base="%s" data-title="%s" data-iface="%s" data-state="%s" data-ads="%s" data-version="%s" data-time="%s" data-memory="%s" data-services="%s%s%s">%s</div>\n' "$metrics" "$panel" "$token" "$base" "$vpntitle" "$cli" "$vpnstate" "$ads" "$version" "$stamp" "$memory" "$(process dnsmasq)" "$(process dnscrypt-proxy)" "$(process ss-redir)" "$data"
 cat <<'HTML'
 <header><div class="row"><button id="menu" aria-label="Меню"></button><div class="brand"><svg role="img" aria-label="KVAS" viewBox="0 0 111 21" fill="currentColor"><path d="M0 1h4v8h5L20 1h7L14 11l13 9h-7L9 13H4v7H0zM26 1h5l10 15L51 1h5L43 20h-4zM50 20L64 1h4l14 19h-5L66 5l-6 8h10l3 4H57l-2 3zM85 1h25v4H86v4h21l4 3v5l-4 3H82v-4h25v-4H86l-4-3V4z"/></svg><span>WEB UI</span></div></div><div class="row"><span id="time"></span><span class="badge">Снимок</span><button id="find" aria-label="Поиск по списку" title="Поиск по списку"></button><button id="theme" aria-label="Сменить тему" title="Сменить тему"></button><button id="options" aria-label="Настройки" title="Настройки"></button></div></header>
-<aside><nav></nav><footer>WebUI 0.9.0 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
+<aside><nav></nav><footer>WebUI 1.0.0-rc1 · Только чтение</footer><button id="fold">Скрыть меню</button></aside>
 <div id="shade"></div>
 <main><article><h1 hidden>Системный монитор</h1>
 <div id="overview" class="grid">
@@ -300,9 +310,14 @@ try{dark=localStorage.getItem('kvas-theme')!=='light'}catch{}
 theme(dark);
 $('#theme').onclick=()=>{dark=!dark;theme(dark);try{localStorage.setItem('kvas-theme',dark?'dark':'light')}catch{}};
 $('#version').textContent=decode(info.version)||'Нет данных';
+function formatTime(d){
+ const pad=n=>String(n).padStart(2,'0');
+ if(!Number.isFinite(d.getTime()))return 'Нет данных';
+ return [pad(d.getDate()),pad(d.getMonth()+1),d.getFullYear()].join('.')+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':');
+}
 const stamp=new Date(info.time);
-$('#time').textContent='Снимок · '+stamp.toLocaleString('ru-RU');
-$('#stamp').textContent=stamp.toLocaleTimeString('ru-RU');
+$('#time').textContent='Снимок · '+formatTime(stamp);
+$('#stamp').textContent=formatTime(stamp).slice(-8);
 const mem=info.memory.split('/').map(v=>Math.round(Number(v)/1024));
 const ram=mem.length===2?mem[0]+' из '+mem[1]+' МиБ':'Нет данных';
 $('#ram').textContent=mem.length===2?'Доступно '+ram:ram;
@@ -318,15 +333,15 @@ const metrics=info.metrics.split(',').map(Number);
 const rss=n=>n>0?(n/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'Нет данных';
 const health=live&&metrics[0]&&metrics[1]?'Оба процесса запущены':live?'Нет данных':'Снимок';
 $('#serviceState').textContent=health;
-for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','0.9.0']]:[['WebUI','0.9.0']]){
+for(const [label,value] of live?[['Lighttpd · RSS',rss(metrics[0])],['Обработчик · RSS',rss(metrics[1])],['WebUI','1.0.0-rc1']]:[['WebUI','1.0.0-rc1']]){
  const item=make('div','');item.append(make('label',label),make('b',value));$('#processes').append(item);
 }
 const details={
  2:[['Соединение',vpn],['Интерфейс',info.iface||'Нет данных'],['Состояние',status],...(info.iface==='shadowsocks'?[['ss-redir',processState(2)]]:[])],
  3:[['Список рекламы в dnsmasq',ad],['Процесс dnsmasq',processState(0)]],
  4:[['dnscrypt-proxy',processState(1)],['dnsmasq',processState(0)]],
- 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','0.9.0'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',stamp.toLocaleString('ru-RU')]],
- 6:[['Режим','Только чтение'],['Версия WebUI','0.9.0']]
+ 5:[['Доступно памяти',ram],['Версия КВАС',decode(info.version)||'Нет данных'],['WebUI','1.0.0-rc1'],['Состояние на момент снимка',health],...(live?['Lighttpd','Обработчик'].map((s,i)=>[s+' · RSS / RssAnon',rss(metrics[i])+' / '+rss(metrics[i+2])]):[]),['Время браузера',formatTime(stamp)]],
+ 6:[['Режим','Только чтение'],['Версия WebUI','1.0.0-rc1']]
 };
 for(const [i,title,value,ok] of [[4,'DNSCrypt Proxy',processState(1),info.services[1]==='1'],[4,'DNSMasq',processState(0),info.services[0]==='1'],[3,'Блокировка рекламы',ad,info.ads==='on']]){
  const row=make('div','','line'),button=make('button',title,'text');
@@ -373,7 +388,7 @@ function go(i){
  $('#overview').hidden=i!==0;$('#domains').hidden=i!==1;
  const box=$('#details');box.hidden=i<2;box.replaceChildren(make('h2',pages[i]));
  for(const [key,value] of details[i]||[]){
-  const row=make('div','','line');row.append(make('span',key),make('b',value));box.append(row);
+  const row=make('div','','line');row.append(make('span',key),make('b',value,/^(Запущен|Включена|Подключено|Оба процесса запущены)$/.test(value)?'good':/^(Отключено|Выключена|Не запущен)$/.test(value)?'inactive':''));box.append(row);
  }
  if(i===5){
   const form=make('form',''),query=make('input',''),check=make('button','Проверить домен'),out=make('p','');
@@ -472,7 +487,7 @@ function plan(stats=''){
 }
 if(editor){
  $('#editor').hidden=false;
- $('footer').textContent='WebUI 0.9.0 · Правки через SSH';
+ $('footer').textContent='WebUI 1.0.0-rc1 · Правки через SSH';
  details[6][0][1]='Подтверждение в SSH';
  $('#add').onclick=()=>{
   if(!$('#names').value.trim())return;
@@ -563,7 +578,7 @@ function search(){
 }
 $('input[type=search]').oninput=search;$('#more').onclick=()=>{limit+=40;draw()};search();
 if(live){
- $('footer').textContent='WebUI 0.9.0 · Локальная панель';
+ $('footer').textContent='WebUI 1.0.0-rc1 · Локальная панель';
  details[6][0][1]='Правки в браузере';
  details[6].push(['Восстановление','Одна предыдущая версия списка']);
  $('#hint').textContent='Данные на момент снимка. Нажми «Обновить» для нового замера. Состояние интерфейса не гарантирует прохождение трафика.';
@@ -673,7 +688,7 @@ if(live){
     const [id,client,issued,until,type,here]=line.split(' ');
     const row=make('div','','line'),text=make('div','');
     const title=client.replace('/',' · ')+(here==='here'?' · Этот браузер':'');
-    const date=n=>new Date(Number(n)*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+    const date=n=>formatTime(new Date(Number(n)*1000));
     text.append(make('b',title),make('p',(type==='trusted'?'Доверенный браузер':'Разовый вход')+' · '+id.slice(0,6)),
       make('small','Вход '+date(issued)+' · До '+date(until)));
     const btn=make('button',here==='here'?'Выйти':'Отозвать');
@@ -713,14 +728,32 @@ if(live){
   if(i===3){
    const area=section('Источники и исключения','Изменения сохраняются сразу после подтверждения. Пересобери список, чтобы применить их. Добавляй только доверенные hosts-файлы.');
    const result=area('Показать списки',()=>task('filters','',filters));
+   const names=v=>{
+    const parts=v.split('/'),file=parts[parts.length-1];
+    return ({'add.2o7Net':'Трекеры 2o7','add.Dead':'Неактивные адреса','add.Risk':'Опасные сайты','add.Spam':'Спам'})[parts[6]]||
+      (parts[3]==='StevenBlack'?'StevenBlack · '+parts.slice(6,-1).join(' / '):parts[3]+' · '+({porn:'Контент 18+',ads:'Реклама'}[file]||file));
+   };
    function filters(d){
+    const checks=new Map();
     result.replaceChildren();
     for(const [key,label,items,hint] of [['source','Источники',d.sources,'https://raw.githubusercontent.com/…'],['allow','Разрешённые домены и их поддомены',d.exceptions,'example.org']]){
      const input=make('input','');input.placeholder=hint;input.setAttribute('aria-label',label);
      function change(op,v){task(key+op,d.rev+'\n'+v,filters,(op==='add'?'Добавить запись? ':'Удалить запись? ')+v)}
      result.append(make('h3',label+' · '+items.length));
+     if(key==='source')result.append(button('Проверить источники',()=>task('probe','',rows=>{
+      for(const r of rows){
+       const el=checks.get(r.url);if(!el)continue;
+       el.textContent=r.code==='200'?'Доступен':'Нет подтверждения · '+(r.code||'тайм-аут');
+       el.className=r.code==='200'?'good':'inactive';
+      }
+     })));
      for(const v of items){
-      const row=make('div','','toolrow');row.append(make('span',v),button('Удалить',()=>change('del',v)));result.append(row);
+      const row=make('div','','toolrow'),cell=make('span',v);
+      if(key==='source'){
+       const detail=make('details','','source'),status=make('small','');
+       detail.append(make('summary',names(v)),make('div',v));cell.replaceChildren(detail,status);checks.set(v,status);
+      }
+      row.append(cell,button('Удалить',()=>change('del',v)));result.append(row);
      }
      const row=make('div','','toolrow');
      row.append(input,button('Добавить',()=>{
@@ -744,13 +777,15 @@ if(live){
      for(const a of d.addresses)out.append(make('p',a.ip+' · ipset unblock — '+({yes:'есть',no:'нет'}[a.set]||'неизвестно')+' · Интерфейс — '+(a.iface||'не определён')));
     });
    });
-   const internet=section('Интернет и внешний IP','По кнопке роутер обратится к www.gstatic.com и api.ipify.org. Сервисы увидят внешние IP. Проверка идёт с роутера.');
+   const internet=section('Интернет и внешний IP','По кнопке роутер обратится к www.gstatic.com и api.ipify.org. Сервисы увидят внешние IP. TCP — время установки соединения с api.ipify.org с роутера.');
+   const geo=section('Страна и провайдер','Запрос к ipwho.is через оба интерфейса. Сервис увидит IP. Геолокация приблизительная.');
+   const locationOut=geo('Определить страну и провайдера',()=>task('geo','',d=>locationOut.replaceChildren(make('p','Основной маршрут · '+(d.direct||'Нет данных')),make('p','VPN · '+(d.tunnel||'Нет данных')))));
    const net=internet('Проверить интернет',()=>task('internet','',d=>net.replaceChildren(make('p','Проверка HTTPS · '+(d.web==='204'?'Успешно':'Нет подтверждения ('+d.web+')')),make('p','Основной маршрут '+d.wan+' · '+(d.direct||'Нет данных')),make('p','VPN '+d.vpn+' · '+(d.tunnel||'Нет данных')))));
   }
   if(i===2||i===6){
-   const area=i===2?section('Маршрутизация КВАС','Пауза действует до возобновления или пересоздания правил КВАС. Состояние туннелей не меняется.'):section('Копия настроек КВАС','Одна локальная копия на накопителе роутера. Включает настройки КВАС и DNS, список доменов, источники, исключения и файл блокировки.');
+   const area=i===2?section('Маршрутизация КВАС','Пауза действует до возобновления или пересоздания правил КВАС. Состояние туннелей не меняется.'):section('Копия настроек КВАС','Три последних архива, включая автоматические. Копия 0.9.0 хранится отдельно. Время показано в часовом поясе браузера.');
    const inspect=()=>task('info','',display);
-   const result=area(i===2?'Проверить правило':'Показать копию и версию для отката',inspect);
+   const result=area(i===2?'Проверить правило':'Показать копии и версию для отката',inspect);
    function display(d){
     result.replaceChildren();
     if(i===2){
@@ -760,17 +795,39 @@ if(live){
      result.append(button(active?'Приостановить':'Возобновить',()=>task(active?'pause':'resume',d.rev,inspect,active?'Трафик из списка КВАС может пойти напрямую, в обход VPN. Приостановить маршрутизацию?':'Вернуть правило маршрутизации КВАС?')));
      if(active)result.append(button('Обновить маршруты',()=>task('routes',d.rev,reload,'Обновить правила КВАС и перезапустить службы DNS? Возможен перерыв связи.')));
     }else{
-     result.append(make('p',d.saved?'Копия от '+d.saved:'Сохранённых копий нет'),button('Создать копию',()=>task('backup',d.rev,inspect,'Сохранить текущие настройки? Предыдущая копия будет заменена.')));
-     if(d.saved)result.append(button('Восстановить настройки',()=>task('recover',d.rev,reload,'Заменить настройки данными от '+d.saved+'? Возможен перерыв DNS и VPN. Требуются тот же интерфейс и DNS-сервер.')));
+     result.append(make('p','Сертификат HTTPS действителен до '+(d.expires?formatTime(new Date(d.expires)):'дата неизвестна')),button('Создать копию',()=>task('backup',d.rev,inspect,'Сохранить настройки? При наличии трёх архивов самый старый будет удалён.')));
+     for(const item of d.points){
+      const row=make('section','','point'),desc=make('details',''),body=d.rev+'\n'+item.id;
+      const date=formatTime(new Date(item.date.replace(' UTC','Z').replace(' ','T')));
+      const name=({auto:'Автоматическая',legacy:'Из версии 0.9.0',backup:'Ручная'})[item.reason];
+      row.append(make('strong',date),make('p',name+' · '+(Number(item.size)/1048576).toFixed(2).replace('.',',')+' МиБ'));
+      const list=item.files.split('\n').filter(Boolean);
+      desc.append(make('summary','Состав копии · '+list.length));
+      for(const f of list)desc.append(make('div',f.replace(/^\.\//,'').replace(/\.absent$/,' — отсутствует')));
+      const checked=make('p','');
+      row.append(desc,button('Проверить',()=>task('verify',body,()=>{checked.textContent='✓ Целостность подтверждена';checked.className='good'})),
+       button('Скачать',()=>task('export',body,()=>{},'Скачать архив настроек? Он содержит конфиденциальные данные. Храни его в защищённом месте.')),
+       button('Восстановить',()=>task('recover',body,reload,'Восстановить настройки от '+date+'? Возможен перерыв DNS и VPN. Нужны тот же интерфейс и DNS-сервер. Перед восстановлением создаётся автоматическая копия.')),checked);
+      result.append(row);
+     }
      if(d.previous)result.append(button('Вернуть WebUI '+d.previous,()=>task('rollback','',reload,'Перезапустить панель с версией '+d.previous+'? Настройки КВАС сохранятся.')));
     }
    }
   }
   if(i===6){
-   const area=section('Обновление WebUI','Установлена версия 0.9.0. Проверка обращается к GitHub только по кнопке.');
+   const history=section('Последние операции','До 30 записей с запуска панели. Домены и пароли в журнал не попадают.');
+   const actions={apply:'Правки списка',restore:'Возврат списка',backup:'Копия настроек',recover:'Восстановление',routes:'Обновление маршрутов',verify:'Проверка копии',export:'Подготовка архива',rebuild:'Пересборка фильтров',vpn:'Смена VPN',adson:'Включение блокировки',adsoff:'Отключение блокировки',dnson:'Включение DNSCrypt',dnsoff:'Отключение DNSCrypt',pause:'Пауза КВАС',resume:'Возобновление КВАС',sourceadd:'Добавление источника',sourcedel:'Удаление источника',allowadd:'Добавление исключения',allowdel:'Удаление исключения',upgrade:'Обновление панели',rollback:'Откат панели',backupfailed:'Ошибка автокопии'};
+   const log=history('Показать журнал',()=>task('journal','',rows=>{
+    log.replaceChildren();if(!rows.length)log.append(make('p','Пока нет записей'));
+    for(const [ts,action,outcome] of rows){
+     const row=make('div','','toolrow'),ok=['ok','saved','data'].includes(outcome);
+     row.append(make('span',formatTime(new Date(+ts*1000))+' · '+(actions[action]||action)),make('b',ok?'Готово':outcome==='restarting'?'Запрошено':'Проверь результат',ok?'good':'inactive'));log.append(row);
+    }
+   }));
+   const area=section('Обновление WebUI','Установлена версия 1.0.0-rc1. Проверка обращается к GitHub только по кнопке.');
    const out=area('Проверить обновления',()=>task('checkui','',d=>{
     out.replaceChildren(make('p','Версия на GitHub · '+d.version));
-    const parts=d.version.split('.').map(Number),current=[0,9,0],idx=parts.findIndex((v,j)=>v!==current[j]);
+    const [base,rc]=d.version.split('-rc'),parts=[...base.split('.').map(Number),rc?Number(rc):Infinity],current=[1,0,0,1],idx=parts.findIndex((v,j)=>v!==current[j]);
     if(idx<0||parts[idx]<current[idx])return;
     const link=make('a','Открыть README на GitHub');link.href='https://github.com/roblencheg/KVAS_webui#readme';link.target='_blank';link.rel='noopener noreferrer';
     out.append(link,button('Установить '+d.version,()=>{
@@ -795,6 +852,14 @@ if(live){
     if(current!==id)continue;
     if(done&&status.startsWith('data-')){
      const obj=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(status.slice(5)),c=>c.charCodeAt(0))));
+     if(action==='export'){
+      const r=await fetch('/kvas/api',{method:'POST',cache:'no-store',headers:{'Content-Type':'text/plain','X-Kvas-Token':info.token},body:'download '+id});
+      if(!r.ok)throw Error('Архив недоступен. Повтори скачивание.');
+      const bytes=await r.arrayBuffer();
+      const sum=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+      if(sum!==obj.sha)throw Error('Контрольная сумма не совпала.');
+      const a=make('a','');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/gzip'}));a.download='kvas-'+sum.slice(0,12)+'.tar.gz';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+     }
      dialog.close();busy=false;done(obj);return;
     }
     if(status==='restarting')return notice('Запрос принят','Панель будет перезапущена. Через минуту обнови вкладку и проверь версию. Журнал в SSH — /opt/etc/kvas-webui/state/activation.log');
@@ -808,6 +873,7 @@ if(live){
      location.reload();return;
     }
     const errors={
+     backupfailed:'Не удалось создать автоматическую копию. Изменения отменены. Проверь свободное место на /opt.',
      taskfailed:'Операция не подтверждена. Проверь состояние служб и /tmp/kvas-webui-service/private/task.log через SSH.',
      changed:'Состояние изменилось или операция недоступна. Обнови снимок.',
      adsrollback:'Не удалось переключить блокировку. Конфигурация dnsmasq восстановлена.',

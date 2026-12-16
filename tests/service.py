@@ -37,11 +37,13 @@ if [ "$1" = -q ]"""))
         (d/name).write_text('#!/bin/sh\n'+body+'\n')
         (d/name).chmod(0o700)
     (d/'curl').write_text((d/'curl').read_text().replace('case "$*" in *79',"""case "$*" in
-    *api.ipify.org*) echo 192.0.2.1;exit;;
+    *ipwho.is*) echo '{"success":true,"country":"Demo","ip":"192.0.2.1","connection":{"isp":"Operator"}}';exit;;
+    *api.ipify.org*) printf '192.0.2.1\\n0.123';exit;;
+    *'-I '*raw.githubusercontent.com*) echo 200; exit;;
     *generate_204*) echo 204;exit;;
     *raw.githubusercontent.com*) for dest do :;done
     case "$*" in
-    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 0.9.1 test\\nexit 1\\n' > "$dest";;
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc2 test\\nexit 1\\n' > "$dest";;
     *broken*) exit 22;;
     *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
     *79"""))
@@ -167,15 +169,37 @@ cmd_vpn_iptable_reset(){ :; }
         assert task('info')['route']=='paused'
         task('resume',rev())
         task('routes',rev())
-        assert task('internet')['direct']=='192.0.2.1'
+        assert task('internet')['direct']=='192.0.2.1 · TCP 123 мс'
+        assert 'Operator' in task('geo')['direct']
+        assert task('probe')[0]['code']=='200'
         assert task('lookup','ads.example')['ads']=='yes'
         assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
-        assert task('checkui')['version']=='0.9.1'
+        assert task('checkui')['version']=='1.0.0-rc2'
         job('upgrade','0'*64,'failed')
         job('upgrade',task('checkui')['digest'],'restarting')
         time.sleep(4)
         assert http('/api','status').endswith(' taskfailed')
         task('backup',rev())
+        def points(): return task('info')['points']
+        def select(i=0): return rev()+'\n'+points()[i]['id']
+        assert task('info')['expires']
+        task('verify',select())
+        import tarfile
+        legacy=d/'kvas-webui/state/settings'
+        legacy.mkdir()
+        with tarfile.open(d/'kvas-webui/state/points/1/backup.tgz') as f: f.extractall(legacy,filter='data')
+        assert points()[-1]['reason']=='legacy'
+        task('verify',select(-1))
+        export=task('export',select())
+        requestid=http('/api','status').split()[0]
+        raw=subprocess.check_output(curl+['-b',jar,'-H','Origin: '+url,'-H','Content-Type: text/plain','-H','X-Kvas-Token: '+token,'--data-binary','download '+requestid,url+'/kvas/api'])
+        assert hashlib.sha256(raw).hexdigest()==export['sha'],raw[:50]
+        http('/api','download '+requestid,401,user=False)
+        time.sleep(.2)
+        assert not (d/'run/archive').exists()
+        task('info')
+        http('/api','download '+requestid,409)
+
         before=(d/'adblock/ads.hosts.list').read_bytes()
         r=task('filters')['rev']
         job('sourceadd',r+'\nhttps://localhost/a','taskfailed')
@@ -189,11 +213,21 @@ cmd_vpn_iptable_reset(){ :; }
         task('rebuild',rev())
         assert (d/'adblock/ads.hosts.list').read_text()=='0.0.0.0 second.example\n'
         task('allowdel',rev()+'\nads.example')
-        task('recover',rev())
+        assert len(points())==4
+        task('recover',select(-1))
+        assert task('journal')[0][1]=='recover'
+        corrupted=d/'kvas-webui/state/points/3/backup.tgz'
+        corrupted.write_bytes(b'corrupt')
+        job('verify',select(2),'taskfailed')
+        job('recover',select(2),'taskfailed')
+        task('recover',select(0))
+        task('recover',select(-1))
         assert (d/'adblock/ads.hosts.list').read_bytes()==before
         old=revision()
         http('/api','a'*32+' vpn\n'+old+'.other',400)
+        before_points=points()
         job('vpn',old+'.Wireguard99','changed')
+        assert points()==before_points
         (d/'restartfail').touch()
         job('adson',old+'.on','adsrollback')
         assert (d/'dnsmasq.conf').read_text()=='server=1.1.1.1\n'
@@ -212,7 +246,9 @@ cmd_vpn_iptable_reset(){ :; }
         job('apply',base()+''.join('\n+x%d.org'%i for i in range(500)))
         assert len(hosts.read_text().splitlines())==501
         job('restore',base())
+        before_points=points()
         job('apply','0'*64+'\n+test.example','stale')
+        assert points()==before_points
         job('apply',base()+'\n+test.example')
         assert hosts.read_text()=='base.example\ntest.example\n'
         job('restore',base())
@@ -283,8 +319,17 @@ cmd_vpn_iptable_reset(){ :; }
                 assert tab.get_by_role('switch').get_attribute('aria-checked')=='false'
                 tab.click('#options')
                 tab.wait_for_selector('#devices .line')
+                tab.get_by_text('Показать копии и версию для отката',exact=True).click()
+                tab.locator('.point').first.wait_for()
+                tab.locator('.point').first.get_by_text('Проверить',exact=True).click()
+                tab.get_by_text('✓ Целостность подтверждена',exact=True).wait_for()
+                tab.locator('.point').first.get_by_text('Скачать',exact=True).click()
+                with tab.expect_download() as dl: tab.click('#accept')
+                with tarfile.open(dl.value.path()) as archive: assert './hashes' in archive.getnames()
+                tab.get_by_text('Показать журнал',exact=True).click()
+                tab.get_by_text('Подготовка архива',exact=False).wait_for()
                 tab.get_by_text('Проверить обновления',exact=True).click()
-                tab.get_by_text('Установить 0.9.1',exact=True).wait_for()
+                tab.get_by_text('Установить 1.0.0-rc2',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')

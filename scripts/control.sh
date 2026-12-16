@@ -85,6 +85,11 @@ inspect || exit 2
 target=${request#*.}
 case "$target" in ''|*[!a-zA-Z0-9]*) exit 2;; esac
 [ "${#target}" -le 20 ] && [ "$request" = "$rev.$target" ] || exit 2
+save_settings(){
+    if [ -n "${KVAS_AUTO:-}" ]; then
+        sh "$KVAS_AUTO" auto "$KVAS_STATE" || exit 4
+    fi
+}
 case "$mode:$target" in
     adson:on|adsoff:off)
         case "$ad:$target" in on:off|off:on) ;; *) exit 2;; esac
@@ -95,6 +100,8 @@ case "$mode:$target" in
         awk -v rule="addn-hosts=$ads" -v want="$target" '$0!=rule{print} END{if(want=="on")print rule}' "$tmp/old" > "$tmp/new"
         [ "$(hash "$dns")" = "$dnshash" ] || exit 2
         newhash=$(hash "$tmp/new")
+        save_settings
+        [ "$(hash "$dns")" = "$dnshash" ] || exit 2
         mv -f "$tmp/new" "$dns"
         if "$init" restart && running dnsmasq && inspect && [ "$ad" = "$target" ]; then exit 0; fi
         if [ "$(hash "$dns")" = "$newhash" ]; then
@@ -105,6 +112,7 @@ case "$mode:$target" in
     dnson:on|dnsoff:off)
         case "$crypt:$target" in on:off|off:on) ;; *) exit 2;; esac
         # Use the installed functions: the CLI preamble also rewrites hosts.list.
+        save_settings
         (
             set +eu
             . /opt/apps/kvas/bin/libs/vpn
@@ -118,6 +126,7 @@ case "$mode:$target" in
     vpn:Wireguard*)
         dev=$(printf '%s\n' "$targets" | awk -v id="$target" '$1==id{print $2}')
         [ -n "$dev" ] || exit 2
+        save_settings
         (
             set +eu
             . /opt/apps/kvas/bin/libs/vpn

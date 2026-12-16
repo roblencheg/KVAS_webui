@@ -227,7 +227,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.9.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 1.0.0-rc1 OK  $url/  user=$login"
     )
 }
 credentials(){

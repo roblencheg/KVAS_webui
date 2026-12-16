@@ -125,6 +125,9 @@ read -r confirm || exit 1
 mkdir "$lock" || die 'Editor locked'
 locked=yes
 [ "$(hash "$list")" = "$base" ] || die 'Stale snapshot'
+if [ -n "${KVAS_AUTO:-}" ]; then
+    sh "$KVAS_AUTO" auto "$state" || die 'Automatic backup failed'
+fi
 if [ -n "$state" ]; then
     backup="$state/before.new"
 else

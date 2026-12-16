@@ -140,16 +140,33 @@ if revoke or body=="logout" or body=="revoke-all" then
     return reply(done and 200 or 404,"ok")
 end
 local state = read("result")
+local download=body:match("^download ([a-f0-9]+)$")
+if download then
+    if #download~=32 or not state:find("^"..download.." data%-") then return 409 end
+    local f=io.open(dir.."archive","rb")
+    if not f then return 404 end
+    f:close()
+    r.resp_header["Content-Type"]="application/gzip"
+    r.resp_header["Content-Disposition"]='attachment; filename="kvas-settings.tar.gz"'
+    r.resp_body.set({{filename=dir.."archive"}})
+    local pipe=assert(io.open(dir.."wake","r+"))
+    pipe:write("clear"..download.."\n")
+    pipe:close()
+    return 200
+end
 if body == "status" then return reply(200, state) end
 local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")
 if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n:/_]") then return 400 end
 if state:match(" restarting$") then return reply(409,"busy") end
-local empty={refresh=true,adcount=true,info=true,filters=true,internet=true,checkui=true,rollback=true}
-local revised={backup=true,recover=true,routes=true,rebuild=true,pause=true,resume=true,upgrade=true}
+local empty={refresh=true,adcount=true,info=true,geo=true,probe=true,journal=true,filters=true,internet=true,checkui=true,rollback=true}
+local revised={backup=true,routes=true,rebuild=true,pause=true,resume=true,upgrade=true}
 if empty[action] then
     if data ~= "" then return 400 end
 elseif revised[action] then
     if #data~=64 or not data:match("^[a-f0-9]+$") then return 400 end
+elseif action=="verify" or action=="export" or action=="recover" then
+    local rev,point=data:match("^([a-f0-9]+)\n([a-f0-9]+)$")
+    if not rev or #rev~=64 or #point~=64 then return 400 end
 elseif action=="lookup" then
     if #data>253 or not data:match("^[a-z0-9][a-z0-9%.%-]+$") then return 400 end
 elseif action=="sourceadd" or action=="sourcedel" or action=="allowadd" or action=="allowdel" then

@@ -36,9 +36,11 @@ revision(){
         if [ -f "$f" ]; then sha256sum "$f"; else echo missing; fi
     done | sha256sum | awk '{print $1}'
 }
-[ "$(wc -l < private/input)" -le 4 ] || exit 1
+[ "$action" = auto ] || [ "$(wc -l < private/input)" -le 4 ] || exit 1
+if [ "$action" = auto ]; then arg=; value=; else
 arg=$(sed -n '3p' private/input)
 value=$(sed -n '4p' private/input)
+fi
 dev=$(field INFACE_ENT)
 case "$dev" in nwg*) printf '%s\n' "$dev" | grep -Eq '^nwg[0-9]+$' || dev=;; *) dev=;; esac
 routing(){
@@ -66,15 +68,86 @@ resolve(){
 }
 external(){
     [ -n "$1" ] || return 0
-    addr=$(curl -q -4fsS --noproxy '*' --interface "if!$1" --connect-timeout 4 --max-time 9 --max-filesize 128 https://api.ipify.org) || return 0
-    if valid_ip "$addr"; then printf '%s' "$addr"; fi
+    if [ "$action" = geo ]; then
+        curl -q -4fsS --noproxy '*' --interface "if!$1" --connect-timeout 4 --max-time 9 --max-filesize 8192 https://ipwho.is/ |
+        jq -cr 'select(.success==true)|[.ip,.country,.connection.isp]|map(strings)|join(" · ")'
+        return
+    fi
+    addr=$(curl -q -4fsS --noproxy '*' --interface "if!$1" --connect-timeout 4 --max-time 9 --max-filesize 128 -w '\n%{time_connect}' https://api.ipify.org) || return 0
+    ip4=$(printf '%s\n' "$addr" | head -n1)
+    if valid_ip "$ip4"; then
+        printf '%s' "$ip4"
+        printf '%s\n' "$addr" | awk 'END{if(NR>1&&$0~/^[0-9]+[.][0-9]+$/)printf " · TCP %.0f мс",$0*1000}'
+    fi
+}
+points="$state/points"
+list_points(){
+    {
+        for i in 1 2 3; do
+            if [ -s "$points/$i/meta" ]; then cat "$points/$i/meta"; fi
+        done
+        if [ -s "$state/settings/hashes" ]; then
+            legacy=$state/settings
+            jq -nc --arg id "$(hash "$legacy/hashes")" --arg date "$(cat "$legacy/date")" \
+                --arg files "$(awk '{print $2}' "$legacy/hashes")" --arg size "$(du -sk "$legacy"|awk '{print $1*1024}')" \
+                '{id:$id,date:$date,files:$files,size:$size,reason:"legacy"}'
+        fi
+    } | jq -sc '.'
+}
+locate(){
+    printf '%s\n' "$value" | grep -Eq '^[a-f0-9]{64}$' || exit 1
+    for i in 1 2 3; do
+        path=$points/$i
+        if [ -f "$path/meta" ] && [ "$(jq -r .id "$path/meta")" = "$value" ]; then
+            [ "$(hash "$path/backup.tgz")" = "$value" ] || die 'Archive hash mismatch'
+            mkdir "$tmp/restored"
+            tar -xzf "$path/backup.tgz" -C "$tmp/restored"
+            point=$tmp/restored
+            break
+        fi
+    done
+    if [ -z "$point" ]; then
+        point=$state/settings
+        [ -s "$point/hashes" ] && [ "$(hash "$point/hashes")" = "$value" ] || exit 2
+    fi
+    (cd "$point" && sha256sum -c hashes >/dev/null)
+}
+save_point(){
+    mkdir -p "$points" "$tmp/save"
+    capture "$tmp/raw"
+    (cd "$tmp/raw" && sha256sum -c hashes >/dev/null && tar -czf ../save/backup.tgz .)
+    archive=$tmp/save/backup.tgz
+    mkdir "$tmp/check"
+    tar -xzf "$archive" -C "$tmp/check"
+    (cd "$tmp/check" && sha256sum -c hashes >/dev/null)
+    jq -nc --arg id "$(hash "$archive")" --arg date "$(cat "$tmp/raw/date")" --arg reason "$1" \
+        --arg size "$(wc -c < "$archive")" --arg files "$(awk '{print $2}' "$tmp/raw/hashes")" \
+        '{id:$id,date:$date,reason:$reason,size:$size,files:$files}' > "$tmp/save/meta"
+    if [ -d "$points/3" ]; then mv "$points/3" "$tmp/oldest"; fi
+    if [ -d "$points/2" ]; then mv "$points/2" "$points/3"; fi
+    if [ -d "$points/1" ]; then mv "$points/1" "$points/2"; fi
+    mv "$tmp/save" "$points/1"
 }
 case "$action" in
-    internet)
+    journal)
+        if [ -f private/history ]; then jq -sc 'reverse' private/history; else echo '[]'; fi
+        exit ;;
+    probe)
+        [ -s "$sources" ] && [ "$(wc -c < "$sources")" -le 32768 ] || exit 1
+        grep '^[^#]' "$sources" | head -n 32 | while IFS= read -r src; do
+            code=invalid
+            if source_ok "$src"; then
+                code=$(curl -q -sS -I --proto '=https' --max-time 7 --connect-timeout 4 -o /dev/null -w '%{http_code}' "$src" || :)
+            fi
+            jq -nc --arg url "$src" --arg code "$code" '{url:$url,code:$code}'
+        done | jq -sc '.'
+        exit ;;
+    internet|geo)
         wan=$(ip -4 route show table main | awk '$1=="default"{for(i=1;i<NF;i++)if($i=="dev"){print $(i+1);exit}}')
         case "$wan" in ''|*[!a-zA-Z0-9_.-]*|nwg*|tun*|wg*) wan=;; esac
         pingurl=https://www.gstatic.com/generate_204
-        code=$(curl -q -4s --noproxy '*' --max-time 7 --output /dev/null -w '%{http_code}' "$pingurl" || :)
+        code=
+        if [ "$action" = internet ]; then code=$(curl -q -4s --noproxy '*' --max-time 7 --output /dev/null -w '%{http_code}' "$pingurl" || :); fi
         jq -nc --arg web "$code" --arg wan "$wan" --arg direct "$(external "$wan")" --arg vpn "$dev" --arg tunnel "$(external "$dev")" '{web:$web,wan:$wan,direct:$direct,vpn:$vpn,tunnel:$tunnel}'
         exit ;;
     lookup)
@@ -102,14 +175,15 @@ case "$action" in
     checkui)
         url=https://raw.githubusercontent.com/roblencheg/KVAS_webui/main/install.sh
         curl -q -fsS --proto '=https' --connect-timeout 8 --max-time 25 --max-filesize 32768 "$url" -o private/installer.new
-        ver=$(sed -n '2s/^# KVAS WebUI \([0-9]*\.[0-9]*\.[0-9]*\) .*/\1/p' private/installer.new)
-        printf '%s\n' "$ver" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' || exit 1
+        ver=$(sed -n '2s/^# KVAS WebUI \([0-9]*\.[0-9]*\.[0-9]*[a-z0-9.-]*\) .*/\1/p' private/installer.new)
+        printf '%s\n' "$ver" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+(-rc[0-9]+)?$' || exit 1
         mv private/installer.new private/installer
         jq -nc --arg version "$ver" --arg digest "$(hash private/installer)" '{version:$version,digest:$digest}'
         exit ;;
     info)
-        previous=$(sed -n 's/.*echo "KVAS WebUI \([0-9.]*\) OK.*/\1/p' "$state/../previous/service.sh" 2>/dev/null || :)
-        jq -nc --arg rev "$(revision)" --arg route "$(route_status)" --arg saved "$(cat "$state/settings/date" 2>/dev/null || :)" --arg previous "$previous" '{rev:$rev,route:$route,saved:$saved,previous:$previous}'
+        previous=$(sed -n 's/.*echo "KVAS WebUI \([0-9.rc-]*\) OK.*/\1/p' "$state/../previous/service.sh" 2>/dev/null || :)
+        expires=$(openssl x509 -in /opt/etc/kvas-webui-tls/cert.pem -noout -enddate | cut -d= -f2)
+        jq -nc --arg expires "$expires" --argjson points "$(list_points)" --arg rev "$(revision)" --arg route "$(route_status)" --arg saved "$(cat "$state/settings/date" 2>/dev/null || :)" --arg previous "$previous" '{expires:$expires,points:$points,rev:$rev,route:$route,saved:$saved,previous:$previous}'
         exit ;;
 esac
 grep -qx 'Version: 1.1.8-release_2' /opt/lib/opkg/info/kvas.control &&
@@ -123,12 +197,12 @@ filters(){
         {rev:$rev,sources:($src|items),exceptions:($exc|items)}'
 }
 if [ "$action" = filters ]; then filters; exit; fi
-mkdir "$lock" || exit 1
+if [ "$action" = auto ]; then [ -d "$lock" ] || exit 1; else mkdir "$lock" || exit 1; fi
 tmp=
-cleanup(){ [ -z "$tmp" ] || rm -rf "$tmp"; rmdir "$lock"; }
+cleanup(){ [ -z "$tmp" ] || rm -rf "$tmp"; [ "$action" = auto ] || rmdir "$lock"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-[ "$arg" = "$(revision)" ] || exit 2
+[ "$action" = auto ] || [ "$arg" = "$(revision)" ] || exit 2
 tmp=$(mktemp -d /opt/etc/.webui-task.XXXXXX)
 # Keep only local, root-created restore points. Never accept an uploaded archive.
 settings_files(){
@@ -141,7 +215,7 @@ capture(){
         regular "$f" || exit 1
         if [ -f "$f" ]; then cp -p "$f" "$1/${f##*/}"; else touch "$1/${f##*/}.absent"; fi
     done < "$tmp/paths"
-    date -u '+%Y-%m-%d %H:%M UTC' > "$1/date"
+    date -u '+%Y-%m-%d %H:%M:%S UTC' > "$1/date"
     printf '%s\n' "$dev" "$(sed -n '/^server=/p' "$dns")" "$(hash "$lib")" > "$1/context"
     (cd "$1" && sha256sum ./* > ../hashes && mv ../hashes hashes)
 }
@@ -169,26 +243,34 @@ sync_routes(){
     ) </dev/null >private/log 2>&1
 }
 case "$action" in
-    backup)
-        capture "$tmp/settings"
-        [ "$arg" = "$(revision)" ] || exit 2
-        if [ -d "$state/settings" ]; then mv "$state/settings" "$tmp/previous"; fi
-        mv "$tmp/settings" "$state/settings" || { mv "$tmp/previous" "$state/settings"; exit 1; }
-        jq -nc --arg saved "$(cat "$state/settings/date")" '{saved:$saved}'
-        exit ;;
-    recover)
-        [ "$(route_status)" = active ] && [ -d "$state/settings" ] && [ -d "$ads" ] && [ ! -L "$ads" ] || exit 2
-        (cd "$state/settings" && sha256sum -c hashes >/dev/null)
+    auto|backup)
+        save_point "$action"
+        echo '{}'; exit ;;
+    verify|export|recover)
+        point=
+        locate
+        case "$action" in
+            verify) echo '{}'; exit ;;
+            export)
+                if [ "$point" = "$state/settings" ]; then
+                    (cd "$point" && tar -czf "$tmp/download" .)
+                else cp "$path/backup.tgz" "$tmp/download"; fi
+                [ "$(wc -c < "$tmp/download")" -le 16777216 ] || exit 1
+                cp "$tmp/download" private/archive
+                jq -nc --arg sha "$(hash private/archive)" '{sha:$sha}'
+                exit ;;
+        esac
+        [ "$(route_status)" = active ] && [ -d "$ads" ] && [ ! -L "$ads" ] || exit 2
         capture "$tmp/recovery"
-        [ "$(hash "$tmp/recovery/context")" = "$(hash "$state/settings/context")" ] || exit 2
+        [ "$(hash "$tmp/recovery/context")" = "$(hash "$point/context")" ] || exit 2
         [ "$(hash "$lib")" = 2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445 ] || exit 1
         [ "$arg" = "$(revision)" ] || exit 2
-        rm -rf "$state/before-settings"
-        mv "$tmp/recovery" "$state/before-settings"
-        if apply_files "$state/settings" && sync_routes && pidof dnsmasq >/dev/null && [ "$(routing)" = active ]; then
+        save_point auto
+        [ "$arg" = "$(revision)" ] || exit 2
+        if apply_files "$point" && sync_routes && pidof dnsmasq >/dev/null && [ "$(routing)" = active ]; then
             echo '{}'; exit 0
         fi
-        apply_files "$state/before-settings" && sync_routes
+        apply_files "$tmp/recovery" && sync_routes
         exit 1 ;;
 esac
 route_rule(){
@@ -228,6 +310,8 @@ case "$action" in
         [ "$(wc -c < "$tmp/lines")" -le 32768 ] || exit 1
         cat "$tmp/lines" > "$tmp/new"
         [ "$arg" = "$(revision)" ] || exit 2
+        save_point auto
+        [ "$arg" = "$(revision)" ] || exit 2
         mv "$tmp/new" "$file"
         filters; exit ;;
     rebuild)
@@ -258,6 +342,8 @@ case "$action" in
         cp -p "$block" "$tmp/new"
         cat "$tmp/built" > "$tmp/new"
         [ "$original" = "$(hash "$block")" ] && [ "$arg" = "$(revision)" ] || exit 2
+        save_point auto
+        [ "$original" = "$(hash "$block")" ] && [ "$arg" = "$(revision)" ] || exit 2
         mv "$tmp/new" "$block"
         if grep -Fxq "addn-hosts=$block" "$dns"; then
             if ! "$init" restart >private/log 2>&1 || ! pidof dnsmasq >/dev/null; then
@@ -269,6 +355,7 @@ case "$action" in
     routes)
         [ "$(route_status)" = active ] || exit 2
         [ "$(hash "$lib")" = 2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445 ] || exit 1
+        save_point auto
         sync_routes
         [ "$(routing)" = active ] && pidof dnsmasq >/dev/null || exit 1 ;;
     *) exit 1 ;;
