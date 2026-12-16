@@ -26,10 +26,30 @@ if [ "$1" = -q ]"""))
                       ('init.d/S09dnscrypt-proxy2','exit 0')]:
         (d/name).write_text('#!/bin/sh\n'+body+'\n')
         (d/name).chmod(0o700)
+    (d/'adblock/sources.list').write_text('https://raw.githubusercontent.com/test/base/main/hosts\n')
+    (d/'main/adblock').write_text('# fixture\n')
+    for name,body in [('kdig','echo 192.0.2.10'),('ipset','exit 0'),('ip',"""case "$*" in
+ *'rule show') [ -e "$fixtures/paused" ] || echo '1778: from all fwmark 0xd1000/0xd1000 lookup 1001';;
+ *'rule del'*) touch "$fixtures/paused";;
+ *'rule add'*) rm "$fixtures/paused";;
+ *'table main') echo 'default dev eth0';;
+ *) echo 'default dev nwg2';;esac""")]:
+        (d/name).write_text('#!/bin/sh\n'+body+'\n')
+        (d/name).chmod(0o700)
+    (d/'curl').write_text((d/'curl').read_text().replace('case "$*" in *79',"""case "$*" in
+    *api.ipify.org*) echo 192.0.2.1;exit;;
+    *generate_204*) echo 204;exit;;
+    *raw.githubusercontent.com*) for dest do :;done
+    case "$*" in
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 0.9.1 test\\nexit 1\\n' > "$dest";;
+    *broken*) exit 22;;
+    *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
+    *79"""))
     lib=d/'libs/vpn'
     lib.write_text("""cmd_dns_crypt_on(){ sed -i 's/1.1.1.1/127.0.0.1#9153/' "$dns"; }
 cmd_dns_crypt_off(){ sed -i 's/127.0.0.1#9153/1.1.1.1/' "$dns"; }
 switch_vpn_on(){ sed -i "s/^INFACE_ENT=.*/INFACE_ENT=$1/;s/^INFACE_CLI=.*/INFACE_CLI=$2/" "$cfg"; }
+cmd_kvas_init(){ :; }
 cmd_vpn_iptable_reset(){ :; }
 """)
     hosts=d/'hosts.list'
@@ -45,6 +65,7 @@ cmd_vpn_iptable_reset(){ :; }
         s=s.replace('/tmp/kvas-menu',td+'/kvas-menu')
         s=s.replace('/opt/lib/opkg/info/kvas.control',td+'/kvas.control').replace('/opt/apps/kvas/bin/',td+'/')
         s=s.replace('2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445',hashlib.sha256(lib.read_bytes()).hexdigest())
+        s=s.replace('4d70adc6c1bf4cabb2a84103cc8da105a3fd027c7398d065312076f1448f76e6',hashlib.sha256((d/'main/adblock').read_bytes()).hexdigest())
         (d/f.name).write_text(s)
     def service(action,fail=False):
         p=subprocess.run(['sh',str(d/'service.sh'),action,'127.0.0.1'],text=True,input='operator\n',env=dict(os.environ,fixtures=td),timeout=40,capture_output=True)
@@ -74,6 +95,10 @@ cmd_vpn_iptable_reset(){ :; }
         for n in range(100):
             reply=http('/api','status')
             if reply.startswith(ident):
+                if expected=='data':
+                    import json,base64
+                    assert ' data-' in reply,(reply,(d/'run/private/task.log').read_text()[-500:])
+                    return json.loads(base64.b64decode(reply.split(' data-')[1]))
                 if reply!=ident+" "+expected: print((d/"run/private/log").read_text()[-1200:])
                 assert reply==ident+' '+expected,reply
                 return
@@ -135,6 +160,37 @@ cmd_vpn_iptable_reset(){ :; }
         def revision():
             data=re.search('id="control" data-labels="[^"]*">([0-9a-f]+)<',http())[1]
             return bytes.fromhex(data).decode().split()[0]
+        def task(a,b=''): return job(a,b,'data')
+        def rev(): return task('info')['rev']
+        assert task('info')['route']=='active'
+        task('pause',rev())
+        assert task('info')['route']=='paused'
+        task('resume',rev())
+        task('routes',rev())
+        assert task('internet')['direct']=='192.0.2.1'
+        assert task('lookup','ads.example')['ads']=='yes'
+        assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
+        assert task('checkui')['version']=='0.9.1'
+        job('upgrade','0'*64,'failed')
+        job('upgrade',task('checkui')['digest'],'restarting')
+        time.sleep(4)
+        assert http('/api','status').endswith(' taskfailed')
+        task('backup',rev())
+        before=(d/'adblock/ads.hosts.list').read_bytes()
+        r=task('filters')['rev']
+        job('sourceadd',r+'\nhttps://localhost/a','taskfailed')
+        url2='https://raw.githubusercontent.com/test/user/main/broken'
+        assert url2 in task('sourceadd',r+'\n'+url2)['sources']
+        job('allowadd',r+'\nads.example','changed')
+        job('rebuild',rev(),'taskfailed')
+        assert (d/'adblock/ads.hosts.list').read_bytes()==before
+        task('sourcedel',rev()+'\n'+url2)
+        task('allowadd',rev()+'\nads.example')
+        task('rebuild',rev())
+        assert (d/'adblock/ads.hosts.list').read_text()=='0.0.0.0 second.example\n'
+        task('allowdel',rev()+'\nads.example')
+        task('recover',rev())
+        assert (d/'adblock/ads.hosts.list').read_bytes()==before
         old=revision()
         http('/api','a'*32+' vpn\n'+old+'.other',400)
         job('vpn',old+'.Wireguard99','changed')
@@ -195,12 +251,23 @@ cmd_vpn_iptable_reset(){ :; }
                     tab.fill('#lookup',host)
                     tab.press('#lookup','Enter')
                     assert ('Подходящие' in tab.inner_text('#details'))==hit
+                tab.get_by_text('Проверить на роутере',exact=True).click()
+                tab.get_by_text('192.0.2.10',exact=False).wait_for()
                 tab.click('nav button[data-page="2"]')
+                tab.get_by_text('Проверить правило',exact=True).click()
+                tab.get_by_text('Приостановить',exact=True).click()
+                assert 'напрямую' in tab.inner_text('dialog')
+                tab.click('#cancel')
                 tab.click('[data-action=vpn]')
                 assert 'AWG0' in tab.inner_text('#caption')
                 tab.click('#cancel')
                 tab.click('nav button[data-page="3"]')
                 before=(d/'run/panel.html').stat().st_mtime_ns
+                tab.get_by_text('Показать списки',exact=True).click()
+                tab.get_by_text('Пересобрать список',exact=True).wait_for()
+                tab.set_viewport_size({'width':320,'height':720})
+                assert tab.evaluate('document.documentElement.scrollWidth')<=320
+                tab.set_viewport_size({'width':1280,'height':850})
                 tab.click('#adcount')
                 tab.wait_for_selector('#adtotal:not(:empty)')
                 assert tab.inner_text('#adtotal').endswith(' 2')
@@ -216,6 +283,8 @@ cmd_vpn_iptable_reset(){ :; }
                 assert tab.get_by_role('switch').get_attribute('aria-checked')=='false'
                 tab.click('#options')
                 tab.wait_for_selector('#devices .line')
+                tab.get_by_text('Проверить обновления',exact=True).click()
+                tab.get_by_text('Установить 0.9.1',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')
@@ -309,6 +378,7 @@ cmd_vpn_iptable_reset(){ :; }
         service('restart')
         assert 'data-token=' in http()
         service('update')
+        service('rollback')
         assert 'data-token=' in http()
         assert (tls/'cert.pem').read_bytes()==cert
         (d/'api.lua').write_text('bad syntax here')

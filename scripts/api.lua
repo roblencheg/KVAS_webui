@@ -142,9 +142,19 @@ end
 local state = read("result")
 if body == "status" then return reply(200, state) end
 local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")
-if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n]") then return 400 end
-if action == "refresh" or action == "adcount" then
+if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n:/_]") then return 400 end
+if state:match(" restarting$") then return reply(409,"busy") end
+local empty={refresh=true,adcount=true,info=true,filters=true,internet=true,checkui=true,rollback=true}
+local revised={backup=true,recover=true,routes=true,rebuild=true,pause=true,resume=true,upgrade=true}
+if empty[action] then
     if data ~= "" then return 400 end
+elseif revised[action] then
+    if #data~=64 or not data:match("^[a-f0-9]+$") then return 400 end
+elseif action=="lookup" then
+    if #data>253 or not data:match("^[a-z0-9][a-z0-9%.%-]+$") then return 400 end
+elseif action=="sourceadd" or action=="sourcedel" or action=="allowadd" or action=="allowdel" then
+    local rev,value=data:match("^([a-f0-9]+)\n([^\n]+)$")
+    if not rev or #rev~=64 or #value>400 then return 400 end
 elseif action=="adson" or action=="adsoff" or action=="dnson" or action=="dnsoff" or action=="vpn" then
     local hash, value = data:match("^([0-9a-f]+)%.([a-zA-Z0-9]+)$")
     if not hash or #hash~=64 or #value>20 then return 400 end
@@ -152,7 +162,7 @@ elseif action=="adson" or action=="adsoff" or action=="dnson" or action=="dnsoff
         if not value:match("^Wireguard%d+$") then return 400 end
     elseif value~=action:sub(4) then return 400 end
 elseif action == "apply" then
-    if #data <= 64 or #data > 16384 or not data:match("^[a-f0-9]+\n[+-]") then return 400 end
+    if data:find("[^a-zA-Z0-9%+%-%*%.\n]") or #data <= 64 or #data > 16384 or not data:match("^[a-f0-9]+\n[+-]") then return 400 end
 elseif action == "restore" then
     if #data ~= 64 or not data:match("^[a-f0-9]+$") then return 400 end
 else return 400 end

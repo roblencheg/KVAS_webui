@@ -33,6 +33,21 @@ while IFS= read -r signal <&3; do
     outcome=ok
     case "$action" in
         refresh) ;;
+        upgrade|rollback)
+            outcome=failed
+            digest=$(sed -n '3p' private/input)
+            if [ "$action" = rollback ] && [ -s "$app/../previous/service.sh" ]; then
+                outcome=restarting
+            elif [ "$action" = upgrade ] && [ -s private/installer ] &&
+                 [ "$digest" = "$(sha256sum private/installer | awk '{print $1}')" ]; then
+                if cp private/installer "$state/update.sh.new" && mv "$state/update.sh.new" "$state/update.sh"; then outcome=restarting; fi
+            fi ;;
+        info|filters|lookup|internet|checkui|sourceadd|sourcedel|allowadd|allowdel|rebuild|backup|recover|routes|pause|resume)
+            if sh "$app/tasks.sh" "$action" "$state" > private/data 2> private/task.log; then
+                outcome="data-$(openssl base64 -A -in private/data)"
+            else
+                case $? in 2) outcome=changed;; *) outcome=taskfailed;; esac
+            fi ;;
         adcount)
             ads=/opt/etc/adblock/ads.hosts.list
             outcome=unavailable
@@ -61,8 +76,24 @@ while IFS= read -r signal <&3; do
             fi ;;
         *) outcome=invalid ;;
     esac
-    if [ "$action" != adcount ] && ! snapshot; then outcome="${outcome}-snapshot"; fi
+    case "$action" in
+        refresh|apply|restore|adson|adsoff|dnson|dnsoff|vpn|recover|routes|rebuild)
+            if ! snapshot; then outcome="${outcome}-snapshot"; fi ;;
+    esac
     printf '%s %s\n' "$id" "$outcome" > private/reply
     chmod 444 private/reply
     mv -f private/reply result
+    if [ "$outcome" = restarting ]; then
+        (
+            cd /
+            sleep 3
+            if [ "$action" = rollback ]; then sh "$app/service.sh" rollback
+            else sh "$state/update.sh" update; fi || :
+            if [ "$(cat "$run/result" 2>/dev/null)" = "$id restarting" ]; then
+                printf "%s taskfailed\n" "$id" > "$run/private/activation"
+                chmod 444 "$run/private/activation"
+                mv -f "$run/private/activation" "$run/result"
+            fi
+        ) 3>&- </dev/null >"$state/activation.log" 2>&1 &
+    fi
 done

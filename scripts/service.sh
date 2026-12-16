@@ -227,7 +227,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 0.8.0 OK  $url/  user=$login"
+        echo "KVAS WebUI 0.9.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -285,6 +285,22 @@ case "$cmd" in
         rm -rf "$base/current" "$base/previous"
         rm -f "$state/users" "$state/menu.sha256"
         echo "Service removed. TLS and recovery data retained in $tls and $state" ;;
+    rollback)
+        old=$base/previous
+        [ -s "$old/service.sh" ] && [ -s "$old/api.lua" ] && [ -s "$old/worker.sh" ] || die 'No previous version'
+        swap=$(mktemp -d "$base/swap.XXXXXX")
+        stop
+        mv "$app" "$swap/current"
+        if mv "$old" "$app" && sh "$app/service.sh" start; then
+            mv "$swap/current" "$old"
+            rmdir "$swap"
+        else
+            if [ -d "$app" ]; then mv "$app" "$old"; fi
+            mv "$swap/current" "$app"
+            rmdir "$swap"
+            sh "$app/service.sh" start
+            die 'Rollback failed'
+        fi ;;
     install|update)
         here=$(cd "$(dirname "$0")" && pwd)
         if [ "$here" = "$app" ]; then
@@ -315,7 +331,7 @@ case "$cmd" in
         fi
         stage=$(mktemp -d "$base/stage.XXXXXX")
         trap 'rm -rf "$stage"' EXIT
-        for f in trial.sh edit.sh snapshot.sh control.sh worker.sh service.sh menu.sh api.lua login.html login-response.lua; do cp "$here/$f" "$stage/$f"; done
+        for f in trial.sh edit.sh snapshot.sh control.sh tasks.sh worker.sh service.sh menu.sh api.lua login.html login-response.lua; do cp "$here/$f" "$stage/$f"; done
         sh "$stage/trial.sh" "$ip" mipselsf-k3.4 edit local-tls stage
         if [ "$cmd" = install ]; then
             credentials
@@ -350,5 +366,5 @@ case "$cmd" in
                 esac
             fi
         fi ;;
-    *) die 'Use install, update SHA256, certificate, diagnose, menu, devices, status, start, stop, restart, password or remove' ;;
+    *) die 'Use install, update SHA256, rollback, certificate, diagnose, menu, devices, status, start, stop, restart, password or remove' ;;
 esac
