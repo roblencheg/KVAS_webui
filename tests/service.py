@@ -43,7 +43,7 @@ if [ "$1" = -q ]"""))
     *generate_204*) echo 204;exit;;
     *raw.githubusercontent.com*) for dest do :;done
     case "$*" in
-    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc2 test\\nexit 1\\n' > "$dest";;
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc3 test\\nexit 1\\n' > "$dest";;
     *broken*) exit 22;;
     *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
     *79"""))
@@ -58,17 +58,23 @@ cmd_vpn_iptable_reset(){ :; }
     hosts.write_text('base.example\n')
     (d/'kvas').write_text('#!/bin/sh\necho "$1" >> '+td+'/calls\nif [ -f '+td+'/fail ]; then rm '+td+'/fail; exit 1; fi\n')
     (d/'kvas').chmod(0o700)
-    for f in Path('scripts').glob('*'):
-        if f.suffix not in ('.sh','.lua','.html'): continue
-        s=f.read_text().replace('/opt/etc/',td+'/').replace('/opt/bin/kvas-webui',td+'/bin-kvas-webui').replace('/opt/bin/kvas',td+'/kvas').replace('/tmp/kvas-webui-service',td+'/run')
-        s=s.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('server.username = "nobody"','')
-        s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
-        s=s.replace('$3=="0"',f'$3=="{os.getuid()}"').replace('hash=$(openssl passwd -6)','hash=$(echo testpassword1234 | openssl passwd -6 -stdin)')
-        s=s.replace('/tmp/kvas-menu',td+'/kvas-menu')
-        s=s.replace('/opt/lib/opkg/info/kvas.control',td+'/kvas.control').replace('/opt/apps/kvas/bin/',td+'/')
-        s=s.replace('2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445',hashlib.sha256(lib.read_bytes()).hexdigest())
-        s=s.replace('4d70adc6c1bf4cabb2a84103cc8da105a3fd027c7398d065312076f1448f76e6',hashlib.sha256((d/'main/adblock').read_bytes()).hexdigest())
-        (d/f.name).write_text(s)
+    def stage(folder):
+        for f in Path(folder).glob('*'):
+            if f.suffix not in ('.sh','.lua','.html'): continue
+            s=f.read_text().replace('/opt/etc/',td+'/').replace('/opt/bin/kvas-webui',td+'/bin-kvas-webui').replace('/opt/bin/kvas',td+'/kvas').replace('/tmp/kvas-webui-service',td+'/run')
+            s=s.replace('PATH=/opt/bin:',f'PATH={d}:/opt/bin:').replace('server.username = "nobody"','')
+            s=s.replace('uid=$(id -u nobody)','uid=$(id -u)').replace('[ "$(id -u)" = 0 ]','true').replace('chown "$uid"','true').replace('chown "$3"','true')
+            s=s.replace('$3=="0"',f'$3=="{os.getuid()}"').replace('hash=$(openssl passwd -6)','hash=$(echo testpassword1234 | openssl passwd -6 -stdin)')
+            s=s.replace('/tmp/kvas-menu',td+'/kvas-menu')
+            s=s.replace('/opt/lib/opkg/info/kvas.control',td+'/kvas.control').replace('/opt/apps/kvas/bin/',td+'/')
+            s=s.replace('2303f66a3373bcba84dd153356dcb9aace1184be85ba41199cd10aaeeff1f445',hashlib.sha256(lib.read_bytes()).hexdigest())
+            s=s.replace('4d70adc6c1bf4cabb2a84103cc8da105a3fd027c7398d065312076f1448f76e6',hashlib.sha256((d/'main/adblock').read_bytes()).hexdigest())
+            # Simulate Entware lighttpd running without writable upload storage.
+            if f.name=='service.sh':
+                s=s.replace('server.port = 8787','server.port = 8787\nserver.upload-dirs = ("/proc")')
+            (d/f.name).write_text(s)
+    old=os.getenv("KVAS_UPGRADE_FROM")
+    stage(old or 'scripts')
     def service(action,fail=False):
         p=subprocess.run(['sh',str(d/'service.sh'),action,'127.0.0.1'],text=True,input='operator\n',env=dict(os.environ,fixtures=td),timeout=40,capture_output=True)
         print(action,p.returncode,p.stdout[-140:],flush=True)
@@ -107,7 +113,23 @@ cmd_vpn_iptable_reset(){ :; }
             time.sleep(.1)
         raise RuntimeError('worker timeout')
     try:
+        if old:
+            hosts.write_text(''.join('*.example%d.test\n'%i for i in range(119)))
         service('install')
+        if old:
+            login()
+            assert 'WebUI 0.9.0' in http()
+            print('Before upgrade',len(http().encode()),flush=True)
+            stage('scripts')
+            service('update')
+            response=http().encode()
+            print('After upgrade',len(response),flush=True)
+            assert len(response)>65536 and response==(d/'run/panel.html').read_bytes()
+            assert b'WebUI 1.0.0-rc' in response
+            assert (d/'run/token').read_bytes().strip() in response
+            print('Upgrade and large response OK')
+            sys.exit(0)
+
         service('status')
         def menu(action,expected=0):
             result=subprocess.run([str(d/'bin-kvas-webui'),'menu',action],text=True,capture_output=True)
@@ -122,6 +144,23 @@ cmd_vpn_iptable_reset(){ :; }
         login(origin='https://example.org',expected=403)
         login(password='wrong',expected=403)
         login()
+        # Large authenticated snapshot and status responses must not need a temp file.
+        page=d/'run/panel.html'
+        original=page.read_bytes()
+        page.chmod(0o600)
+        page.write_bytes(original+b' '*70000)
+        assert http().encode()==page.read_bytes()
+        assert 'data-token=' not in http(user=False)
+        page.write_bytes(original)
+        page.chmod(0o400)
+        result=d/'run/result'
+        saved=result.read_bytes()
+        result.chmod(0o600)
+        result.write_bytes(b'0 data-'+b'a'*70000+b'\\n')
+        token=(d/'run/token').read_text().strip()
+        assert http('/api','status').encode()==result.read_bytes().strip()
+        result.write_bytes(saved)
+        result.chmod(0o444)
         raw=(d/'cookies').read_text()
         assert '#HttpOnly_' in raw and '__Secure-Kvas06' in raw
         assert raw.strip().split()[-1].split('.')[-1] not in (d/'kvas-webui-devices/1').read_text()
@@ -174,7 +213,7 @@ cmd_vpn_iptable_reset(){ :; }
         assert task('probe')[0]['code']=='200'
         assert task('lookup','ads.example')['ads']=='yes'
         assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
-        assert task('checkui')['version']=='1.0.0-rc2'
+        assert task('checkui')['version']=='1.0.0-rc3'
         job('upgrade','0'*64,'failed')
         job('upgrade',task('checkui')['digest'],'restarting')
         time.sleep(4)
@@ -329,7 +368,7 @@ cmd_vpn_iptable_reset(){ :; }
                 tab.get_by_text('Показать журнал',exact=True).click()
                 tab.get_by_text('Подготовка архива',exact=False).wait_for()
                 tab.get_by_text('Проверить обновления',exact=True).click()
-                tab.get_by_text('Установить 1.0.0-rc2',exact=True).wait_for()
+                tab.get_by_text('Установить 1.0.0-rc3',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')

@@ -31,7 +31,9 @@ if path=="/" and method=="GET" then
 end
 local function html(name)
     r.resp_header["Content-Type"]="text/html; charset=utf-8"
-    r.resp_body.set(read(name,"*a"))
+    -- A Lua string over 64 KiB can force lighttpd to write a temporary file.
+    -- Only the two fixed, local filenames reach this function.
+    r.resp_body.set({{filename=dir..name}})
     return 200
 end
 local now=os.time()
@@ -154,7 +156,12 @@ if download then
     pipe:close()
     return 200
 end
-if body == "status" then return reply(200, state) end
+if body == "status" then
+    if #state<=65536 then return reply(200,state) end
+    r.resp_header["Content-Type"]="text/plain; charset=utf-8"
+    r.resp_body.set({{filename=dir.."result",length=#state}})
+    return 200
+end
 local id, action, data = body:match("^([a-f0-9]+) ([a-z]+)\n(.*)$")
 if not id or #id ~= 32 or data:find("[^a-zA-Z0-9%+%-%*%.\n:/_]") then return 400 end
 if state:match(" restarting$") then return reply(409,"busy") end

@@ -207,7 +207,11 @@ CONF
         sed '/^Authorization:/d' private/headers > private/session
         mv private/session private/headers
         [ "$(probe -b private/jar -H "@$run/private/headers" "$url/kvas/")" = 200 ] || die 'SHA512-crypt login check failed'
-        grep -Fq -f token private/response || die 'Wrong instance'
+        if ! grep -Fq -f token private/response; then
+            if grep -q 'id="trust"' private/response; then die 'Login page returned after authentication'; fi
+            die "Instance token missing (received $(wc -c < private/response) bytes, snapshot $(wc -c < panel.html) bytes)"
+        fi
+        [ "$(sha256sum private/response | cut -d' ' -f1)" = "$(sha256sum panel.html | cut -d' ' -f1)" ] || die 'Snapshot response incomplete'
         [ "$(probe -b private/jar -H "@$run/private/headers" -H 'Content-Type: text/plain' --data status "$url/kvas/api")" = 200 ] &&
         [ "$(cat private/response)" = '0 ready' ] || die 'API check failed'
         check=$(openssl rand -hex 16)
@@ -227,7 +231,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 1.0.0-rc1 OK  $url/  user=$login"
+        echo "KVAS WebUI 1.0.0-rc2 OK  $url/  user=$login"
     )
 }
 credentials(){
