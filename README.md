@@ -2,7 +2,7 @@
 
 Бесплатная панель для [КВАС](https://github.com/qzeleza/kvas) на Keenetic с Entware. Независимый проект сообщества.
 
-## 1.0.0-rc2 · Кандидат в релиз
+## 1.0.0-rc3 · Кандидат в релиз
 
 [Установка и удаление](docs/service.md) · [Меню Keenetic](#меню-keenetic) · [Архивное расширение](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) · [Вид на телефоне](docs/phone.png)
 
@@ -11,6 +11,10 @@
 Системный монитор показывает VPN, службы DNS, блокировку рекламы, состав списка и память процессов. Нажмите «Обновить» для нового снимка. В простое нет периодических запросов. В списке доступны поиск, экспорт TXT, добавление и удаление доменов и масок. Можно восстановить предыдущий список.
 
 **Применение плана или восстановление вызывает `kvas update` и может временно прервать DNS и VPN.** Сохраните независимую копию списка. Никому не передавайте пароль панели.
+
+### HTTPS через KeenDNS в 1.0.0-rc3
+
+[Инструкция по подключению](docs/service.md#keendns). После установки можно включить второй вход через штатный HTTPS Keenetic. На время проверки порт 8787 остаётся доступен. Встроенный прокси настраивается вручную с запретом доступа из интернета. Для входа нужен пароль КВАС.
 
 ### Исправление в 1.0.0-rc2
 
@@ -71,7 +75,7 @@ kvas-webui menu status
 1. [Скачайте ZIP](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) и распакуйте. Расширение работает и с панелью 0.3.0.
 2. Откройте `chrome://extensions` или `edge://extensions`, включите режим разработчика и нажмите «Загрузить распакованное расширение». Выберите каталог с manifest.json. Сохраните эту папку.
 3. Обновите страницу управления Keenetic по адресу 192.168.1.1 или my.keenetic.net на стандартном порту. В группе «Статус» найдите **КВАС ↗**. Если меню не распознано, на странице с Keenetic в заголовке появится кнопка справа внизу.
-4. Ссылка открывает https://192.168.1.1:8787/ в новой вкладке. Панель должна быть запущена. Авторизация отдельная. Для удаления отключите расширение и обновите страницу.
+4. По умолчанию ссылка открывает https://192.168.1.1:8787/ в новой вкладке. Панель должна быть запущена. Авторизация отдельная. Для удаления отключите расширение и обновите страницу.
 
 Это дополнение к конкретному браузеру. Прошивка остаётся прежней. [Код](extension/launcher.js) работает локально, не передаёт данные и не опрашивает роутер. Для другого IP замените 192.168.1.1 в обоих файлах расширения и перезагрузите его. Разметка настоящего меню зависит от версии KeeneticOS. В Chromium проверен сценарий с имитацией меню.
 
@@ -88,7 +92,7 @@ kvas-webui menu status
 Сначала прочитайте [требования и настройку доверия](docs/service.md). В интерактивной SSH-консоли Entware под root выполните команду со своим LAN-адресом.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/eb4a34617d23d2d8188ecb2531240d989ea4638d/install.sh -o "$f"; echo "5c36eb76dee81b40f220bade17d49443f2558f0cbd2ea0b027bd51763c32295e  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/1e7607bbd36e797148e67ef855813169dadf4a05/install.sh -o "$f"; echo "8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
 ```
 
 ### Обновление панели
@@ -96,10 +100,10 @@ kvas-webui menu status
 Дождитесь завершения всех операций КВАС. На время обновления будет перезапущена служба панели. IP, логин, пароль и действующий сертификат сохраняются.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/eb4a34617d23d2d8188ecb2531240d989ea4638d/install.sh -o "$f"; echo "5c36eb76dee81b40f220bade17d49443f2558f0cbd2ea0b027bd51763c32295e  $f" | sha256sum -c -; sh "$f" update)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/1e7607bbd36e797148e67ef855813169dadf4a05/install.sh -o "$f"; echo "8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0  $f" | sha256sum -c -; sh "$f" update)
 ```
 
-Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `5c36eb76dee81b40f220bade17d49443f2558f0cbd2ea0b027bd51763c32295e`.
+Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0`.
 
 ## Временная панель
 
