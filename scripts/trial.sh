@@ -59,7 +59,7 @@ case "$feed" in
     *) fail 'Unsupported HTTPS feed' ;;
 esac
 fetch_https() {
-    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 90 "$base/$1" -o "$2" ||
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 90 "$base/$1" -o "$2" ||
         fail "HTTPS download failed for $1"
 }
 get_https_package() {
@@ -204,7 +204,7 @@ if [ -n "${5:-}" ]; then
     done
     version=$(LD_LIBRARY_PATH="$tmp/packages/opt/lib:/opt/lib" openssl version) || fail 'Private OpenSSL check failed'
     case "$version" in
-        *"Library: "*) version=${version##*Library: } ;;
+        *"Library: "*) version=${version##*Library: }; version=${version%?} ;;
     esac
     case "$version" in
         "OpenSSL 3.5."*) echo "WebUI TLS: $version" ;;

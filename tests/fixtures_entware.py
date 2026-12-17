@@ -38,6 +38,7 @@ esac
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         index += f'Package: {archive.stem}\nFilename: {filename}\nSHA256sum: {digest}\n\n'
     (d/'curl').write_text("""#!/bin/sh
+case "$*" in *bin.entware.net/*) [ "$1" != -q ] || shift ;; esac
 if [ "$1" = -q ]; then exec /usr/bin/curl "$@"; fi
 while [ "$#" -gt 3 ]; do shift; done
 [ "$1" = "https://bin.entware.net/mipselsf-k3.4/${1##*/}" ] || exit 1

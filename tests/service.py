@@ -43,7 +43,7 @@ if [ "$1" = -q ]"""))
     *generate_204*) echo 204;exit;;
     *raw.githubusercontent.com*) for dest do :;done
     case "$*" in
-    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc5 test\\nexit 1\\n' > "$dest";;
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.1 test\\nexit 1\\n' > "$dest";;
     *broken*) exit 22;;
     *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
     *79"""))
@@ -74,7 +74,9 @@ cmd_vpn_iptable_reset(){ :; }
                 s=s.replace('server.port = 8787','server.port = 8787\nserver.upload-dirs = ("/proc")')
             (d/f.name).write_text(s)
     old=os.getenv("KVAS_UPGRADE_FROM")
-    stage(old or 'scripts')
+    old_only=os.getenv('KVAS_ONLY_FROM')
+    if old_only: assert os.getenv('KVAS_PROXY_TEST') and not old
+    stage(old_only or old or 'scripts')
     def service(action,fail=False):
         p=subprocess.run(['sh',str(d/'service.sh'),action,'127.0.0.1'],text=True,input='operator\n',env=dict(os.environ,fixtures=td),timeout=40,capture_output=True)
         print(action,p.returncode,p.stdout[-140:],flush=True)
@@ -118,14 +120,14 @@ cmd_vpn_iptable_reset(){ :; }
         service('install')
         if old:
             login()
-            assert any(v in http() for v in ('WebUI 0.9.0','WebUI 1.0.0-rc2','WebUI 1.0.0-rc3'))
+            assert any(v in http() for v in ('WebUI 0.9.0','WebUI 1.0.0-rc2','WebUI 1.0.0-rc3','WebUI 1.0.0-rc4'))
             print('Before upgrade',len(http().encode()),flush=True)
             stage('scripts')
             service('update')
             response=http().encode()
             print('After upgrade',len(response),flush=True)
             assert len(response)>65536 and response==(d/'run/panel.html').read_bytes()
-            assert b'WebUI 1.0.0-rc' in response
+            assert b'WebUI 1.0.0 ' in response
             assert (d/'run/token').read_bytes().strip() in response
             print('Upgrade and large response OK')
             sys.exit(0)
@@ -140,8 +142,12 @@ cmd_vpn_iptable_reset(){ :; }
             class Proxy(web.BaseHTTPRequestHandler):
                 proto='https'
                 rewrite=False
+                unavailable=False
                 def log_message(self,*args): pass
                 def do_GET(self):
+                    if self.unavailable:
+                        self.send_error(503)
+                        return
                     body=self.rfile.read(int(self.headers.get('Content-Length','0')))
                     headers=dict(self.headers)
                     if self.rewrite: headers['Origin']='http://127.0.0.1'
@@ -219,6 +225,8 @@ esac
             assert not (d/'kvas-webui/state/keendns').exists()
             assert not dnsfile.exists()
             Plain.trust=False
+            # Empty header set, no DNS drop-in, no enabled WebUI endpoint.
+            rule.write_text(conf)
             kd('auto',name)
             assert rule.read_text()==conf+'    x-real-ip\n    preserve-host\n    preserve-origin\n'
             assert dnsfile.exists()
@@ -261,6 +269,45 @@ esac
             kd('only')
             assert 'data-token=' in request('-b',str(d/'new.jar'),baseurl)
             with socket.socket() as sock: assert sock.connect_ex(('127.0.0.1',8787))!=0
+            if old_only:
+                stage('scripts')
+                service('update')
+                kd('diagnose')
+                assert b'WebUI 1.0.0 ' in (d/'run/panel.html').read_bytes()
+                assert 'data-token=' in request('-b',str(d/'new.jar'),baseurl)
+                with socket.socket() as sock: assert sock.connect_ex(('127.0.0.1',8787))!=0
+                print('Only-mode upgrade OK',flush=True)
+            # A rejection by an unsafe proxy is final, even at boot.
+            init=d/'init.d/S99kvaswebui'
+            def boot(fail=False):
+                r=subprocess.run([str(init),'start'],capture_output=True,text=True,
+                    env=dict(os.environ,fixtures=td),timeout=35)
+                print('boot',r.returncode,r.stdout,r.stderr,flush=True)
+                assert bool(r.returncode)==fail
+            def pending(): return list(d.glob('run.retry.*'))
+            service('stop')
+            Proxy.rewrite=True
+            boot(fail=True)
+            assert not pending() and not (d/'run').exists()
+            Proxy.rewrite=False
+            Proxy.unavailable=True
+            boot()
+            assert pending()
+            service('stop')
+            assert not pending()
+            time.sleep(6)
+            assert not (d/'run').exists()
+            boot()
+            assert pending()
+            Proxy.unavailable=False
+            for _ in range(150):
+                if not pending(): break
+                time.sleep(.2)
+            assert not pending()
+            kd('diagnose')
+            assert 'data-token=' in request('-b',str(d/'new.jar'),baseurl)
+            with socket.socket() as sock: assert sock.connect_ex(('127.0.0.1',8787))!=0
+            print('Boot retry, cancellation and fail-closed checks OK',flush=True)
             kd('disable')
             assert 'data-token=' in http()
             Proxy.proto='http'
@@ -355,7 +402,7 @@ esac
         assert task('probe')[0]['code']=='200'
         assert task('lookup','ads.example')['ads']=='yes'
         assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
-        assert task('checkui')['version']=='1.0.0-rc5'
+        assert task('checkui')['version']=='1.0.1'
         job('upgrade','0'*64,'failed')
         job('upgrade',task('checkui')['digest'],'restarting')
         time.sleep(4)
@@ -510,7 +557,7 @@ esac
                 tab.get_by_text('Показать журнал',exact=True).click()
                 tab.get_by_text('Подготовка архива',exact=False).wait_for()
                 tab.get_by_text('Проверить обновления',exact=True).click()
-                tab.get_by_text('Установить 1.0.0-rc5',exact=True).wait_for()
+                tab.get_by_text('Установить 1.0.1',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')

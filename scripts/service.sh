@@ -80,6 +80,7 @@ menu_start(){
     fi
 }
 stop(){
+    if [ -z "${KVAS_RETRY:-}" ]; then cancel_retries; fi
     if [ -f "$app/menu.sh" ] && [ -d /tmp/kvas-menu ]; then sh "$app/menu.sh" stop; fi
     [ -e "$run" ] || return 0
     safe_run
@@ -102,6 +103,40 @@ stop(){
         fi
     done
     rm -rf "$run"
+}
+# Only the Entware init entry schedules retries. The CLI and activation
+# tests stay synchronous. Each wait has a cancellable, root-owned ticket.
+boot_start(){
+    kdload
+    if [ "$mode" != only ]; then exec sh "$app/service.sh" start; fi
+    if sh "$app/service.sh" start; then return 0; else rc=$?; fi
+    [ "$rc" = 75 ] || return "$rc"
+    ticket=$(mktemp -d "$run.retry.XXXXXX")
+    echo 'KeenDNS is not ready. Scheduled background retries.'
+    (
+        trap '' HUP
+        trap 'rmdir "$ticket" 2>/dev/null || :' EXIT
+        for delay in 5 10 20 40 60; do
+            sleep "$delay"
+            [ -d "$ticket" ] || exit 0
+            kdload
+            [ "$mode" = only ] && [ ! -e "$run" ] || exit 0
+            if KVAS_RETRY="$ticket" sh "$app/service.sh" start; then
+                logger -t kvas-webui 'KeenDNS startup recovered' || :
+                exit 0
+            else
+                rc=$?
+            fi
+            [ "$rc" = 75 ] || break
+        done
+        logger -t kvas-webui 'Startup failed. Check KeenDNS and run kvas-webui start' || :
+    ) </dev/null >/dev/null 2>&1 &
+}
+cancel_retries(){
+    for pending in "$run".retry.??????; do
+        [ -d "$pending" ] || continue
+        if owned "$pending" drwx------; then rmdir "$pending" 2>/dev/null || :; fi
+    done
 }
 kdfile=$state/keendns
 kdvalid(){
@@ -187,7 +222,12 @@ kdhttp(){
     [ "$code" = 403 ] || { echo "Expected HTTP 403, got $code" >&2; return 1; }
 }
 kdprobe(){
-    result=$(curl -q -fsS --noproxy '*' --max-time 8 --resolve "$host:443:$ip" -H "Origin: https://$host" "https://$host/kvas/probe") || return 1
+    result=$(curl -q -sS --max-filesize 65536 -w " %{http_code}" --noproxy '*' --max-time 8 --resolve "$host:443:$ip" -H "Origin: https://$host" "https://$host/kvas/probe") || return 75
+    case "${result##* }" in
+        200) result=${result% *} ;;
+        502|503|504) return 75 ;;
+        *) echo 'Unexpected KeenDNS probe status' >&2; return 1 ;;
+    esac
     case "$result" in
         "$(cat "$run/probe-id") "*) echo "Proxy headers: ${result#* }" | cut -c1-60 ;;
         *) echo 'Wrong proxy instance' >&2; return 1 ;;
@@ -413,7 +453,11 @@ CONF
             curl -q -sS --noproxy '*' --cacert "$tls/ca.pem" --max-time 6 --output private/response --write-out '%{http_code}' "$@"
         }
         if [ "$url" = "https://$host" ]; then
-            kdprobe || die 'KeenDNS proxy verification failed'
+            kdprobe || {
+                rc=$?
+                echo 'ERROR: KeenDNS proxy verification failed' >&2
+                exit "$rc"
+            }
             if [ "$mode" = dual ]; then
                 curl -q -fsS --noproxy '*' --max-time 6 --cacert "$tls/ca.pem" "https://$ip:8787/kvas/" | grep -q 'id="trust"' || die 'Fallback TLS failed'
             fi
@@ -452,7 +496,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 1.0.0-rc4 OK  $url/  user=$login"
+        echo "KVAS WebUI 1.0.0 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -500,7 +544,18 @@ case "$cmd" in
             status|enable|disable) sh "$app/menu.sh" "${2:-status}" ;;
             *) die 'Use menu enable|disable|status' ;;
         esac ;;
-    start) trap 'stop' EXIT; start; trap - EXIT; menu_start ;;
+    start)
+        if [ "${KVAS_INIT:-}" = 1 ]; then
+            unset KVAS_INIT
+            boot_start
+        else
+            if [ -n "${KVAS_RETRY:-}" ]; then
+                [ -d "$KVAS_RETRY" ] && [ ! -e "$run" ] || exit 0
+            else
+                cancel_retries
+            fi
+            trap 'stop' EXIT; start; trap - EXIT; menu_start
+        fi ;;
     stop) stop ;;
     restart) stop; trap 'stop' EXIT; start; trap - EXIT; menu_start ;;
     status)
@@ -602,11 +657,12 @@ case "$cmd" in
             rm -rf "$stage"
             die 'Activation failed'
         fi
-        if [ "$cmd" = install ]; then
-            printf '%s\n' '#!/bin/sh' '# KVAS-WebUI managed' 'exec /bin/sh /opt/etc/kvas-webui/current/service.sh "$@"' > "$base/init"
-            chmod 755 "$base/init"
-            mv "$base/init" "$init"
-        fi
+        # Keep the wrapper compatible with rollback to pre-1.0 scripts.
+        printf '%s\n' '#!/bin/sh' '# KVAS-WebUI managed' \
+            'case "$0" in */S99kvaswebui) [ "${1:-}" != start ] || export KVAS_INIT=1 ;; esac' \
+            'exec /bin/sh /opt/etc/kvas-webui/current/service.sh "$@"' > "$base/init"
+        chmod 755 "$base/init"
+        mv "$base/init" "$init"
         [ -L "$cli" ] || ln -s "$init" "$cli"
         if [ "$cmd" = install ] && [ "$ip" = 192.168.1.1 ]; then
             printf 'Добавить КВАС в меню Keenetic? [Y/n] '
