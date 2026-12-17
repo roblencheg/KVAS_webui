@@ -30,6 +30,7 @@ if proxy then
     -- Only a fixed loopback upstream name may replace the external Host.
     local rewritten = host=="127.0.0.1:8788" or host=="localhost:8788"
     if path=="/kvas/probe" and method=="GET" then
+        if h["Origin"]~=origin then return reply(200,read("probe-id").." bad-origin") end
         return reply(200,read("probe-id").." "..(hostok and "domain" or rewritten and "loopback" or "unknown").." "..(proto=="https" and "https" or "unconfirmed"))
     end
     if not (hostok or rewritten) or proto~="https" then return 403 end
