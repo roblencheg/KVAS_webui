@@ -15,94 +15,11 @@ yesno(){
 }
 [ -t 0 ] || fail 'Нужна интерактивная SSH-консоль Entware'
 [ "$(id -u)" = 0 ] || fail 'Войдите в Entware под root'
-echo 'KVAS WebUI 1.0.0 · Мастер установки'
+echo 'КВАС + KVAS WebUI 1.0.0 · Мастер установки'
+command -v opkg >/dev/null || fail 'Сначала установите Entware для своей модели Keenetic и войдите по SSH в Entware. https://github.com/Entware/Entware/wiki'
 root=/opt/etc/kvas-webui
 cli=/opt/bin/kvas-webui
 init=/opt/etc/init.d/S99kvaswebui
-fresh=yes
-if [ -e "$root/current" ] || [ -e "$init" ] || [ -L "$cli" ] || [ -e "$cli" ]; then
-    [ -f "$root/.managed" ] && [ "$(readlink "$cli" || :)" = "$init" ] &&
-        [ -x "$init" ] && grep -qx '# KVAS-WebUI managed' "$init" &&
-        grep -Fq 'KVAS WebUI 1.0.0 OK ' "$root/current/service.sh" ||
-        fail 'Обнаружена другая или неполная установка. Файлы оставлены без изменений.'
-    echo 'Панель уже установлена. Пароль и файлы сохраняются.'
-    "$cli" status || fail 'Проверьте остановленную службу через kvas-webui status'
-    if [ -f "$root/state/keendns" ]; then
-        "$cli" keendns diagnose
-        exit 0
-    fi
-    fresh=no
-fi
-for tool in opkg curl openssl awk grep sed sha256sum tar mktemp jq ip; do
-    command -v "$tool" >/dev/null || fail "Нет утилиты $tool"
-done
-opkg print-architecture | grep -q '^arch mipsel-3[.]4 ' || fail 'Требуется Entware mipselsf-k3.4'
-[ -x /opt/bin/kvas ] && grep -qx 'SETUP_FINISHED=true' /opt/etc/kvas.conf ||
-    fail 'Сначала установите и настройте КВАС'
-grep -qx 'Version: 1.1.8-release_2' /opt/lib/opkg/info/kvas.control ||
-    fail 'Мастер рассчитан на КВАС 1.1.8-release_2'
-echo 'Entware mipsel-3.4 и КВАС 1.1.8 проверены.'
-# Only offer private /24 addresses actually assigned to this router.
-addresses=$(ip -4 addr show | awk '$1=="inet" && $2~/\/24$/ {
-    split($2,a,"/");split(a[1],p,"[.]")
-    if (p[1]==10 || (p[1]==172 && p[2]>=16 && p[2]<=31) || (p[1]==192 && p[2]==168))
-        if (!seen[a[1]]++) print a[1]
-}')
-[ -n "$addresses" ] || fail 'Нет частного адреса IPv4 с маской /24'
-valid_ip(){ printf '%s\n' "$addresses" | grep -Fxq -e "$1"; }
-if [ "$fresh" = yes ]; then
-    ssh_ip=$(printf '%s\n' "${SSH_CONNECTION:-}" | awk 'NF==4{print $3}')
-    default=
-    if valid_ip "$ssh_ip"; then default=$ssh_ip
-    elif valid_ip 192.168.1.1; then default=192.168.1.1
-    elif [ "$(printf '%s\n' "$addresses" | wc -l)" -eq 1 ]; then default=$addresses
-    fi
-    printf 'Адреса роутера:\n%s\n' "$addresses"
-    ask "LAN IP домашней сети [$default]: "
-    ip=${answer:-$default}
-else
-    ip=$(cat "$root/state/ip")
-fi
-valid_ip "$ip" || fail 'Выберите LAN IP из списка'
-domain_ok(){
-    case "$1" in *[!a-z0-9.-]*) return 1;; esac
-    printf '%s\n' "$1" | grep -Eq '^kvas\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.keenetic\.(pro|link|name)$'
-}
-domain=
-if command -v ndmc >/dev/null; then
-    domain=$(ndmc -c 'show ndns' 2>/dev/null | awk '
-        $1=="name:" && !name {name=$2}
-        $1=="domain:" && !zone {zone=$2}
-        END {if(name && zone) print tolower("kvas." name "." zone)}')
-fi
-if ! domain_ok "$domain" && command -v ndmc >/dev/null && command -v timeout >/dev/null; then
-    domain=$(timeout 5 openssl s_client -connect "$ip:443" -servername my.keenetic.net </dev/null 2>/dev/null |
-        openssl x509 -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' |
-        sed -n 's/^[[:space:]]*DNS:\*\.\([a-z0-9-]*\.keenetic\.[a-z]*\)$/kvas.\1/p' | head -n 1)
-fi
-if domain_ok "$domain"; then echo "KeenDNS: $domain"; choice=1; else domain=; choice=2; fi
-echo '1. KeenDNS через HTTPS, после проверки закрыть 8787'
-echo '2. Локальный HTTPS на 8787 с собственным сертификатом'
-echo '3. Оба адреса'
-ask "Способ входа [$choice]: "
-mode=${answer:-$choice}
-case "$mode" in 1|2|3) ;; *) fail 'Укажите 1, 2 или 3';; esac
-if [ "$mode" != 2 ]; then
-    command -v ndmc >/dev/null && command -v nslookup >/dev/null || fail 'Для KeenDNS нужны ndmc и nslookup'
-    if [ -z "$domain" ]; then
-        ask 'Полный адрес kvas.NAME.keenetic.pro, .link или .name: '
-        domain=$answer
-    fi
-    domain_ok "$domain" || fail 'Нужен зарегистрированный KeenDNS с сертификатом для поддоменов'
-    echo 'Мастер проверит или создаст приватное правило kvas и настроит заголовки.'
-    echo 'При изменении локального DNS возможен краткий перерыв. Не меняйте настройки параллельно.'
-fi
-if [ "$fresh" = yes ]; then
-    yesno "Установить WebUI на $ip?" || exit 0
-else
-    [ "$mode" != 2 ] || { echo "https://$ip:8787/kvas/"; exit 0; }
-    yesno 'Подключить KeenDNS к установленной панели?' || exit 0
-fi
 work=$(mktemp -d /tmp/kvas-setup.XXXXXX)
 lock=/tmp/kvas-webui-setup.lock
 mkdir "$lock" 2>/dev/null || { rmdir "$work"; fail 'Другой мастер уже запущен или осталась блокировка'; }
@@ -141,13 +58,14 @@ cleanup(){
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-if [ "$fresh" = yes ]; then
+
+fetch(){
+    printf 'Загрузка %s\n' "$2"
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 30 \
+        --max-time 120 --retry 3 --retry-delay 2 "$1" -o "$2" || fail "Не удалось скачать $2"
+}
+download_webui(){
     cd "$work"
-    fetch(){
-        printf 'Загрузка %s\n' "$2"
-        curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 30 \
-            --max-time 120 --retry 3 --retry-delay 2 "$1" -o "$2" || fail "Не удалось скачать $2"
-    }
     repo=https://raw.githubusercontent.com/roblencheg/KVAS_webui
     fetch "$repo/ba305edbaaaa9ab05e65c22759bd18601bf55ab6/install.sh" install.sh
     echo '7abb51bec47245700448f5930cf1db7afcba8b69db6a9d732a61963c9b80dd6d  install.sh' | sha256sum -c -
@@ -157,9 +75,239 @@ if [ "$fresh" = yes ]; then
     [ "$(wc -l < hashes)" -eq 11 ] || fail 'Неверный манифест'
     while read -r hash name; do fetch "$base/$name" "$name"; done < hashes
     sha256sum -c hashes
+    cd /
+}
+fresh=yes
+if [ -e "$root/current" ] || [ -e "$init" ] || [ -L "$cli" ] || [ -e "$cli" ]; then
+    [ -f "$root/.managed" ] && [ "$(readlink "$cli" || :)" = "$init" ] &&
+        [ -x "$init" ] && grep -qx '# KVAS-WebUI managed' "$init" ||
+        fail 'Неизвестная установка WebUI. Файлы оставлены без изменений.'
+    installed_ui=$(awk '/echo "KVAS WebUI .* OK / {print $4;exit}' "$root/current/service.sh")
+    case "$installed_ui" in
+        1.0.0|1.0.0-rc3|1.0.0-rc4) ;;
+        *) fail 'Для этой версии используйте отдельную инструкцию обновления. Файлы сохранены.' ;;
+    esac
+    echo "Уже установлена KVAS WebUI $installed_ui"
+    echo '1. Проверить работу'
+    echo '2. Подключить KeenDNS к локальной панели'
+    echo '3. Обновить до 1.0.0 или переустановить эту версию с сохранением настроек'
+    echo '4. Удалить только WebUI'
+    echo '5. Выход'
+    ask 'Выбор [1]: '
+    case "$answer" in
+        1|'') "$cli" status; "$cli" keendns diagnose; "$cli" menu status; exit 0 ;;
+        2)
+            [ ! -f "$root/state/keendns" ] || { "$cli" keendns diagnose; exit 0; }
+            "$cli" status || fail 'Проверьте состояние службы'
+            fresh=no ;;
+        3)
+            yesno 'Операции КВАС завершены? Перезапустить панель и установить 1.0.0?' || exit 0
+            download_webui
+            sh "$work/service.sh" update
+            "$cli" status
+            exit 0 ;;
+        4)
+            echo 'Будут удалены WebUI, входы и автозапуск. Останутся КВАС, ключи TLS, резервные данные и правило KeenDNS.'
+            ask 'Для подтверждения введите REMOVE: '
+            [ "$answer" = REMOVE ] || exit 0
+            "$cli" remove
+            echo 'При необходимости удалите правило kvas в настройках Keenetic.'
+            exit 0 ;;
+        5) exit 0 ;;
+        *) fail 'Укажите вариант от 1 до 5' ;;
+    esac
+fi
+for tool in awk grep sed sha256sum tar mktemp; do
+    command -v "$tool" >/dev/null || fail "Нет утилиты $tool. Проверьте установку Entware."
+done
+opkg print-architecture | grep -q '^arch mipsel-3[.]4 ' || fail 'Требуется Entware mipselsf-k3.4'
+control=/opt/lib/opkg/info/kvas.control
+conf=/opt/etc/kvas.conf
+kv=/opt/bin/kvas
+target=1.1.8-release_2
+guide=https://github.com/qzeleza/kvas/wiki
+check_version(){
+    version=$(awk '$1=="Version:" {print $2;exit}' "$control")
+    [ "$version" = "$target" ] || fail "КВАС $version. Панель проверена с $target. Автоматическую замену не выполняю. $guide"
+    [ -x "$kv" ] && [ -f "$conf" ] && [ ! -L "$conf" ] || fail 'Установка КВАС неполная. Проверьте файлы пакета.'
+}
+need_kvas=no
+if [ -f "$control" ]; then
+    check_version
+else
+    for item in "$control" "$conf" "$kv" /opt/apps/kvas /opt/etc/adblock/sources.list; do
+        if [ -e "$item" ] || [ -L "$item" ]; then fail "Найден $item без записи пакета. Проверьте прежнюю установку КВАС."; fi
+    done
+    installed=$(opkg list-installed) || fail 'Ошибка чтения списка Entware'
+    if printf '%s\n' "$installed" | grep -q '^kvas '; then fail 'Проверьте метаданные КВАС в opkg'; fi
+    echo "КВАС не установлен. 1 — установить $target, 2 — инструкция, 3 — выход."
+    echo 'Пакет добавит службы и зависимости Entware. DNS и сеть могут временно прерваться.'
+    echo 'Сохраните резервную копию. Используйте локальный SSH. При отмене настройки пакет останется установлен.'
+    ask 'Выбор [3]: '
+    case "$answer" in
+        1) need_kvas=yes ;;
+        2) echo "$guide"; exit 0 ;;
+        3|'') exit 0 ;;
+        *) fail 'Укажите 1, 2 или 3' ;;
+    esac
+fi
+# Keep the router's package sources and installed versions unchanged where possible.
+missing=
+command -v curl >/dev/null || missing="$missing curl"
+command -v openssl >/dev/null || missing="$missing openssl-util"
+command -v jq >/dev/null || missing="$missing jq"
+command -v ip >/dev/null || missing="$missing ip-full"
+if [ ! -s /opt/etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+    missing="$missing ca-bundle"
+fi
+if [ -n "$missing" ]; then
+    yesno "Установить утилиты Entware:$missing?" || exit 0
+fi
+if [ -n "$missing" ] || [ "$need_kvas" = yes ]; then
+    opkg update || fail 'Не удалось обновить индексы Entware'
+    if [ -n "$missing" ]; then opkg install $missing || fail 'Не установлены зависимости WebUI'; fi
+fi
+for tool in curl openssl jq ip; do command -v "$tool" >/dev/null || fail "Не найден $tool"; done
+if [ "$need_kvas" = yes ]; then
+    pkg=kvas_1.1.8-release_2_all.ipk
+    fetch "https://raw.githubusercontent.com/qzeleza/kvas/e53a357905cfcf693ba1effbf0995e643e81a567/ipk/$pkg" "$work/$pkg"
+    echo "6a1e2877153e532643fd5da0966ab57ac7555a849dac84226661b7e9315e4219  $work/$pkg" | sha256sum -c -
+    opkg install "$work/$pkg" || fail 'Проверьте зависимости и конфликты opkg. Мастер не удаляет конфликтующие пакеты.'
+    check_version
+fi
+dns_ready(){
+    result=$(curl -q -fsS --noproxy '*' --max-time 5 http://127.0.0.1:79/rci/opkg/dns-override) ||
+        fail 'Нет ответа локального API Keenetic. Проверьте opkg dns-override.'
+    state=$(printf '%s' "$result" | jq -r 'if type=="object" then (if has("dns-override") then .["dns-override"] else .opkg["dns-override"] end) else . end') ||
+        fail 'Невозможно проверить DNS Keenetic'
+    case "$state" in true) return 0;; false) return 1;; *) fail 'Неизвестный ответ Keenetic. Проверьте opkg dns-override.';; esac
+}
+if ! grep -qx 'SETUP_FINISHED=true' "$conf"; then
+    grep -qx 'SETUP_FINISHED=' "$conf" || fail 'Неизвестное состояние КВАС. Проверьте /opt/etc/kvas.conf'
+    echo 'Штатная настройка КВАС меняет DNS и маршруты, может отключить IPv6 и заменить nano на nano-full.'
+    echo 'Доступ к сети может прерваться. Подготовьте VPN или данные Shadowsocks. Эти изменения мастер WebUI не откатывает.'
+    yesno 'Запустить интерактивный kvas setup?' || { echo 'Продолжить можно повторным запуском мастера.'; exit 0; }
+    if ! dns_ready; then
+        command -v ndmc >/dev/null || fail 'КВАС требует opkg dns-override. Проверьте настройки Keenetic.'
+        echo 'КВАС требует opkg dns-override. Это отключает использование DNS провайдера и может прервать доступ к интернету.'
+        yesno 'Включить opkg dns-override на роутере?' || exit 0
+        ndmc -c 'opkg dns-override' || fail 'Не удалось изменить параметры DNS'
+        echo 'Изменение пока в текущей конфигурации Keenetic.'
+        if yesno 'Сохранить ВСЕ текущие настройки Keenetic, включая другие несохранённые изменения?'; then
+            ndmc -c 'system configuration save'
+        fi
+        if ! dns_ready; then
+            fail 'Проверьте opkg dns-override и доступность DNS. Может потребоваться сохранение настроек и перезагрузка. Затем повторите команду.'
+        fi
+    fi
+    "$kv" setup || fail 'Ошибка kvas setup. Устраните причину и повторите команду.'
+    grep -qx 'SETUP_FINISHED=true' "$conf" || fail 'КВАС не подтвердил завершение настройки. WebUI не установлена.'
+fi
+echo 'Entware mipsel-3.4 и КВАС 1.1.8 проверены.'
+# Only offer private /24 addresses actually assigned to this router.
+addresses=$(ip -4 addr show | awk '$1=="inet" && $2~/\/24$/ {
+    split($2,a,"/");split(a[1],p,"[.]")
+    if (p[1]==10 || (p[1]==172 && p[2]>=16 && p[2]<=31) || (p[1]==192 && p[2]==168))
+        if (!seen[a[1]]++) print a[1]
+}')
+[ -n "$addresses" ] || fail 'Нет частного адреса IPv4 с маской /24'
+valid_ip(){ printf '%s\n' "$addresses" | grep -Fxq -e "$1"; }
+if [ "$fresh" = yes ]; then
+    ssh_ip=$(printf '%s\n' "${SSH_CONNECTION:-}" | awk 'NF==4{print $3}')
+    default=
+    if valid_ip "$ssh_ip"; then default=$ssh_ip
+    elif valid_ip 192.168.1.1; then default=192.168.1.1
+    elif [ "$(printf '%s\n' "$addresses" | wc -l)" -eq 1 ]; then default=$addresses
+    fi
+    printf 'Адреса роутера:\n%s\n' "$addresses"
+    ask "LAN IP домашней сети [$default]: "
+    ip=${answer:-$default}
+else
+    ip=$(cat "$root/state/ip")
+fi
+valid_ip "$ip" || fail 'Выберите LAN IP из списка'
+domain_ok(){
+    case "$1" in *[!a-z0-9.-]*) return 1;; esac
+    printf '%s\n' "$1" | grep -Eq '^kvas\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.keenetic\.(pro|link|name)$'
+}
+discover(){
+    domain=
+    if command -v ndmc >/dev/null; then
+        domain=$(ndmc -c 'show ndns' 2>/dev/null | awk '
+            $1=="name:" && !name {name=$2}
+            $1=="domain:" && !zone {zone=$2}
+            END {if(name && zone) print tolower("kvas." name "." zone)}')
+    fi
+    if ! domain_ok "$domain" && command -v ndmc >/dev/null && command -v timeout >/dev/null; then
+        domain=$(timeout 5 openssl s_client -connect "$ip:443" -servername my.keenetic.net </dev/null 2>/dev/null |
+            openssl x509 -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' |
+            sed -n 's/^[[:space:]]*DNS:\*\.\([a-z0-9-]*\.keenetic\.[a-z]*\)$/kvas.\1/p' | head -n 1)
+    fi
+    if ! domain_ok "$domain"; then domain=; fi
+}
+tls_ready(){
+    curl -q -sS --noproxy '*' --max-time 10 --resolve "$domain:443:$ip" -o /dev/null "https://$domain/"
+}
+discover
+while :; do
+    choice=2
+    if [ -n "$domain" ]; then
+        if tls_ready; then
+            echo "KeenDNS: $domain — сертификат подтверждён"
+            choice=1
+        else
+            echo "Для $domain пока не подтверждён HTTPS. Доступен локальный вход."
+        fi
+    else
+        echo 'Домен KeenDNS не найден. Локальный вход не требует регистрации.'
+    fi
+    echo '1. KeenDNS через HTTPS, после проверки закрыть 8787'
+    echo '2. Локальный HTTPS на 8787 с собственным сертификатом'
+    echo '3. Оба адреса'
+    echo '4. Регистрация KeenDNS или повторная проверка сертификата'
+    ask "Способ входа [$choice]: "
+    mode=${answer:-$choice}
+    case "$mode" in
+        2) break ;;
+        4)
+            echo 'В интерфейсе Keenetic откройте KeenDNS, зарегистрируйте имя и дождитесь выпуска сертификата для поддоменов.'
+            echo 'Оставьте удалённый доступ выключенным. Не публикуйте панель в интернете.'
+            ask 'Enter — проверить повторно, 2 — локальный HTTPS: '
+            if [ "$answer" = 2 ]; then mode=2; break; fi
+            discover
+            continue ;;
+        1|3) ;;
+        *) echo 'Укажите вариант от 1 до 4.'; continue ;;
+    esac
+    if ! command -v ndmc >/dev/null || ! command -v nslookup >/dev/null; then
+        yesno 'Нет ndmc или nslookup. Выбрать локальный HTTPS?' || exit 0
+        mode=2
+        break
+    fi
+    if [ -z "$domain" ]; then
+        ask 'Полный адрес kvas.NAME.keenetic.pro, .link или .name: '
+        domain=$answer
+        if ! domain_ok "$domain"; then domain=; echo 'Проверьте имя домена.'; continue; fi
+    fi
+    if [ "$choice" != 1 ] && ! tls_ready; then
+        echo 'HTTPS не подтверждён. Проверьте сертификат или выберите локальный вход.'
+        discover
+        continue
+    fi
+    echo 'Мастер проверит или создаст приватное правило kvas и настроит заголовки.'
+    echo 'При изменении локального DNS возможен краткий перерыв. Не меняйте настройки параллельно.'
+    break
+done
+if [ "$fresh" = yes ]; then
+    yesno "Установить WebUI на $ip?" || exit 0
+else
+    [ "$mode" != 2 ] || { echo "https://$ip:8787/kvas/"; exit 0; }
+    yesno 'Подключить KeenDNS к установленной панели?' || exit 0
+fi
+if [ "$fresh" = yes ]; then
+    download_webui
     echo 'Задайте отдельный логин и пароль панели. При вводе пароля символы не отображаются.'
     sh "$work/service.sh" install "$ip"
-    cd /
 fi
 echo "Локальная панель: https://$ip:8787/kvas/"
 echo 'Перед входом по IP проверьте отпечаток CA через kvas-webui certificate и настройте доверие.'

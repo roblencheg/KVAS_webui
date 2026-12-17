@@ -1,5 +1,5 @@
 """Called by KVAS_PROXY_TEST=1 KVAS_SETUP_TEST=1 python tests/service.py ../build/src."""
-import os
+import os, hashlib
 import subprocess
 from pathlib import Path
 
@@ -15,14 +15,32 @@ def run_wizard(d, name, service, kd, plain):
     src = src.replace('[ -t 0 ]','true').replace('/tmp/kvas-webui-setup.lock',td+'/lock')
     src = src.replace('p[1]==10','p[1]==127 || p[1]==10')
     src = src.replace('sh "$work/service.sh" install', 'sh "$fixtures/service.sh" install')
+    src=src.replace('sh "$work/service.sh" update','sh "$fixtures/service.sh" update')
+    src=src.replace('/opt/apps/kvas',td+'/apps/kvas')
+    pkg=d/'fixture.ipk'
+    if os.getenv('TEST_KVAS_IPK'):
+        pkg.write_bytes(Path(os.environ['TEST_KVAS_IPK']).read_bytes())
+    else:
+        pkg.write_bytes(b'fixture')
+        src=src.replace('6a1e2877153e532643fd5da0966ab57ac7555a849dac84226661b7e9315e4219',hashlib.sha256(pkg.read_bytes()).hexdigest())
     (d/'wizard').write_text(src)
+    (d/'opkg').write_text((d/'opkg').read_text().replace('print-architecture)', '''install)
+    cmp "$2" "$fixtures/fixture.ipk" || exit 1
+    cp "$fixtures/control.good" "$fixtures/kvas.control"
+    cp "$fixtures/sources.good" "$fixtures/adblock/sources.list"
+    echo 'SETUP_FINISHED=' > "$fixtures/kvas.conf"
+    cp "$fixtures/kv.good" "$fixtures/kvas"
+    chmod +x "$fixtures/kvas"
+    ;;
+print-architecture)'''))
     rule=d/'rule'
     rule.write_text('')
     (d/'ndmc').write_text('''#!/bin/sh
 set -eu
 rule="$fixtures/rule"
 case "$2" in
-    'show ndns') echo 'name: test'; echo 'domain: keenetic.pro';;
+    'opkg dns-override') touch "$fixtures/dns-on";;
+    'show ndns') [ ! -f "$fixtures/no-domain" ] || exit 0; echo 'name: test'; echo 'domain: keenetic.pro';;
     'show running-config') echo 'ip http ssl redirect'; cat "$rule";;
     'ip http proxy kvas security-level private')
         test ! -s "$rule"
@@ -43,6 +61,13 @@ esac
         real=f.read()
     (d/'curl').write_text('''#!/bin/sh
 case "$*" in
+    *79/rci/opkg/dns-override*) if [ -f "$fixtures/dns-on" ]; then echo true; else echo false; fi; exit;;
+    *qzeleza/kvas/*)
+        for file do :; done
+        cp "$fixtures/fixture.ipk" "$file"
+        if [ "$corrupt" = ipk ]; then echo changed >> "$file"; fi
+        exit 0;;
+    *kvas.test.keenetic.pro*) if [ -f "$fixtures/no-tls" ]; then exit 60; fi;;
     *raw.githubusercontent.com/*)
         for file do :; done
         case "$file" in
@@ -62,21 +87,62 @@ esac
         assert bool(result.returncode)==fail, result
 
     local='\n2\ny\noperator\n'
+    ctrl=d/'kvas.control'
+    conf=d/'kvas.conf'
+    (d/'control.good').write_bytes(ctrl.read_bytes())
+    (d/'conf.good').write_bytes(conf.read_bytes())
+    ctrl.write_text('Version: 1.1.9-beta\n')
+    run('',True)
+    assert '1.1.9-beta' in ctrl.read_text()
+    ctrl.unlink()
+    run('',True)  # Never overwrite leftover configuration.
+    conf.unlink()
+    (d/"adblock/sources.list").rename(d/"sources.good")
+    (d/'kvas').unlink()
+    (d/'kv.good').write_text('''#!/bin/sh
+[ "$1" = setup ] || exit 1
+cp "$fixtures/conf.good" "$fixtures/kvas.conf"
+''')
+    run('2\n')
+    run('\n')
+    run('1\n',True,'ipk')
+    assert not ctrl.exists()
+    run('1\nn\n')
+    assert conf.read_text().strip()=='SETUP_FINISHED='
+    run('y\nn\n')
+    assert not (d/'dns-on').exists()
+    run('y\ny\nn\n\n2\nn\n')
+    assert (d/'dns-on').exists() and not (d/'saved').exists()
+    assert conf.read_bytes()==(d/'conf.good').read_bytes()
+    (d/'no-domain').touch()
+    run('\n4\n2\nn\n')
+    (d/'no-domain').unlink()
+    (d/'no-tls').touch()
+    run('\n1\n2\nn\n')
+    (d/'no-tls').unlink()
+    print('KVAS provisioning, version checks, DNS consent and TLS fallback OK',flush=True)
     run('192.168.7.1\n',True)
     run('\n2\nn\n')
     for file in ('install.sh','service.sh'):
         run(local,True,file)
         assert not (d/'bin-kvas-webui').is_symlink()
-    run(local)
+    # Full fresh run in one session, with an invalid KeenDNS certificate.
+    for item in (ctrl,conf,d/'kvas',d/'adblock/sources.list'):
+        item.unlink()
+    (d/'no-tls').touch()
+    run('1\ny\n\n\ny\noperator\n')
+    (d/'no-tls').unlink()
+    assert conf.read_bytes()==(d/'conf.good').read_bytes()
+    print('One-session KVAS + WebUI install OK',flush=True)
     assert not rule.read_text()
     assert (d/'kvas-webui/state/ip').read_text().strip()=='127.0.0.1'
     foreign='ip http proxy kvas\n    security-level public\n'
     rule.write_text(foreign)
-    run('1\ny\n',True)
+    run('2\n1\ny\n',True)
     assert rule.read_text()==foreign
     rule.write_text('')
     plain.trust=True
-    run('1\ny\n',True)
+    run('2\n1\ny\n',True)
     assert not rule.read_text() and not (d/'dnsmasq.d/kvas-webui.dnsmasq').exists()
     assert not (d/'saved').exists()
     service('status')
@@ -88,7 +154,9 @@ esac
     for flag in ['security-level private','x-real-ip','preserve-host','preserve-origin']:
         assert flag in rule.read_text()
     users=(d/'kvas-webui/state/users').read_bytes()
-    run('')
+    run('\n')
+    run('4\nno\n')
+    run('3\ny\n')
     assert users==(d/'kvas-webui/state/users').read_bytes()
     kd('diagnose')
     service('remove')
@@ -96,5 +164,6 @@ esac
     run('\n3\ny\noperator\nn\n')
     assert (d/'kvas-webui/state/keendns').read_text().strip()=='dual '+name
     assert not (d/'saved').exists()
-    service('remove')
+    run('4\nREMOVE\n')
+    assert not (d/'bin-kvas-webui').exists() and ctrl.exists()
     print('Wizard tests OK')
