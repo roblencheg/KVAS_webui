@@ -117,16 +117,91 @@ kdload(){
         kdvalid "$host" || die 'Invalid KeenDNS name'
     fi
 }
+# Read only the existing private application. Never create or repoint a proxy.
+kdrule(){
+    ndmc -c 'show running-config' | awk '
+        /^ip http proxy kvas[[:space:]]*$/ {active=1; count++; next}
+        /^[^[:space:]]/ {active=0}
+        active {
+            $1=$1
+            if ($0=="upstream http 127.0.0.1 8788") upstream++
+            else if ($0=="domain ndns") domain++
+            else if ($0=="security-level private") private++
+            else if ($0=="ssl redirect" || $0=="x-real-ip" || $0=="preserve-host" || $0=="preserve-origin") print
+            else if (NF) bad=1
+        }
+        END {exit !(count==1 && upstream==1 && domain==1 && private==1 && !bad)}'
+}
+kdauto(){
+    command -v ndmc >/dev/null || die 'Missing ndmc'
+    kdload
+    [ "$mode" != only ] || die 'Use enable to restore dual mode first'
+    ip=$(cat "$state/ip")
+    kdname "${1:-}"
+    mkdir "$state/auto.lock" || die 'KeenDNS auto already running'
+    added=
+    newdns=no
+    undoauto(){
+        trap - EXIT HUP INT TERM
+        for flag in $added; do
+            ndmc -c "ip http proxy kvas no $flag" || echo "Check proxy option $flag manually" >&2
+        done
+        if [ -n "$added" ]; then
+            restored=$(kdrule) || echo 'Check proxy configuration manually' >&2
+            for flag in $added; do
+                if printf '%s\n' "$restored" | grep -Fxq "$flag"; then
+                    echo "Rollback incomplete: remove $flag from kvas" >&2
+                fi
+            done
+        fi
+        if [ "$newdns" = yes ]; then kdremove || echo 'Check local DNS manually' >&2; fi
+        rmdir "$state/auto.lock"
+    }
+    trap undoauto EXIT
+    trap 'exit 1' HUP INT TERM
+    flags=$(kdrule) || die 'Expected a dedicated private kvas proxy to HTTP 127.0.0.1:8788 with domain ndns'
+    printf '%s\n' "$flags" | grep -Fxq 'ssl redirect' || die 'Enable ssl redirect on the kvas proxy first'
+    if ! kddns; then
+        [ ! -e "$state/dns.sha256" ] || die 'Check previously managed DNS'
+        newdns=yes
+        sh "$app/service.sh" keendns setup "$host"
+    fi
+    for flag in x-real-ip preserve-host preserve-origin; do
+        if ! printf '%s\n' "$flags" | grep -Fxq "$flag"; then
+            added="$flag $added"
+            ndmc -c "ip http proxy kvas $flag"
+            flags=$(kdrule) || die 'Unexpected proxy configuration'
+            printf '%s\n' "$flags" | grep -Fxq "$flag" || die "Unsupported proxy option: $flag"
+        fi
+    done
+    sh "$app/service.sh" keendns enable "$host"
+    trap - EXIT HUP INT TERM
+    rmdir "$state/auto.lock"
+    echo 'Test browser login, then persist running config with ndmc -c "system configuration save"'
+}
+kdhttp(){
+    # Never send real credentials over cleartext. The public probe itself
+    # intentionally answers 200, so exercise the actual login page.
+    code=$(curl -q -sS --noproxy '*' --max-time 6 --resolve "$host:80:$ip" \
+        -o /dev/null -w '%{http_code}' "$@" "http://$host/kvas/") || return 1
+    [ "$code" = 403 ] || { echo "Expected HTTP 403, got $code" >&2; return 1; }
+}
 kdprobe(){
-    result=$(curl -q -fsS --noproxy '*' --max-time 8 --resolve "$host:443:$ip" "https://$host/kvas/probe") || return 1
+    result=$(curl -q -fsS --noproxy '*' --max-time 8 --resolve "$host:443:$ip" -H "Origin: https://$host" "https://$host/kvas/probe") || return 1
     case "$result" in
         "$(cat "$run/probe-id") "*) echo "Proxy headers: ${result#* }" | cut -c1-60 ;;
         *) echo 'Wrong proxy instance' >&2; return 1 ;;
     esac
     case "$result" in
-        "$(cat "$run/probe-id") domain https"|"$(cat "$run/probe-id") loopback https") return 0;;
-        *) echo 'Check proxy Host and X-Forwarded-Proto' >&2; return 1;;
+        "$(cat "$run/probe-id") domain https"|"$(cat "$run/probe-id") loopback https") ;;
+        *" bad-origin") echo 'Check preserve-origin' >&2; return 1;;
+        *) echo 'Check preserve-host and x-real-ip' >&2; return 1;;
     esac
+    kdhttp && kdhttp -H 'X-Forwarded-Proto: https' || {
+        echo 'HTTP rejection test failed (plain or forged protocol)' >&2
+        return 1
+    }
+    echo 'HTTP and spoofed protocol rejected'
 }
 kddns(){
     nslookup "$host" "$ip" | awk -v ip="$ip" '
@@ -254,7 +329,7 @@ start(){
             chmod 444 proxy-origin probe-id
             # At ordinary dual-mode boot the local TLS endpoint must remain
             # usable even when KeenDNS has not yet acquired its certificate.
-            if [ "$mode" = only ] || [ -d "$state/kd.lock" ]; then
+            if [ "$mode" = only ] || [ -d "$state/kd.lock" ] || [ "${KVAS_CHECK_PROXY:-}" = 1 ]; then
                 url="https://$host"
             fi
         fi
@@ -377,7 +452,7 @@ CONF
         chown "$uid" private/newuser
         chmod 400 private/newuser
         mv private/newuser users
-        echo "KVAS WebUI 1.0.0-rc3 OK  $url/  user=$login"
+        echo "KVAS WebUI 1.0.0-rc4 OK  $url/  user=$login"
     )
 }
 credentials(){
@@ -400,6 +475,7 @@ if [ "$cmd" != install ]; then managed; fi
 case "$cmd" in
     keendns)
         case "${2:-status}" in
+            auto) kdauto "${3:-}" ;;
             setup) kdsetup "${3:-}" ;;
             enable) kdchange dual "${3:-}" ;;
             disable) kdchange off ;;
@@ -416,7 +492,7 @@ case "$cmd" in
                         echo 'DNS and HTTPS proxy OK'
                     fi
                 fi ;;
-            *) die 'Use keendns setup [domain], enable [domain], only, disable, status or diagnose' ;;
+            *) die 'Use keendns auto [domain], setup [domain], enable [domain], only, disable, status or diagnose' ;;
         esac ;;
     devices) shift; sessions "$@" ;;
     menu)
@@ -439,7 +515,10 @@ case "$cmd" in
     certificate|diagnose)
         openssl x509 -in "$tls/ca.pem" -noout -subject -dates -sha256 -fingerprint
         if [ "$cmd" = diagnose ]; then
+            echo 'System OpenSSL'
             openssl version
+            echo 'WebUI library path'
+            LD_LIBRARY_PATH="$app/runtime/lib:/opt/lib" openssl version
             opkg list-installed | grep -E '^(libopenssl|libpcre2|kvas) ' || :
             if alive web; then
                 awk '/libssl|libcrypto|libpcre/{print $NF}' "/proc/$pid/maps" | sort -u
@@ -514,7 +593,7 @@ case "$cmd" in
         fi
         mv "$stage" "$app" || { [ ! -d "$base/previous" ] || mv "$base/previous" "$app"; exit 1; }
         trap - EXIT
-        if ! sh "$app/service.sh" start; then
+        if ! KVAS_CHECK_PROXY=1 sh "$app/service.sh" start; then
             mv "$app" "$stage"
             if [ -d "$base/previous" ]; then
                 mv "$base/previous" "$app"
