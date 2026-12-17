@@ -44,6 +44,7 @@ extra=
 if [ "${3:-}" = edit ]; then
     [ -r "$here/edit.sh" ] || fail 'Missing edit.sh'
     extra="lighttpd-mod-magnet liblua"
+    if [ "${5:-}" = stage ]; then extra="$extra libopenssl"; fi
     if [ "${5:-}" = stage ] && opkg list-installed | grep -q '^libpcre2 - 10[.]42-'; then
         extra="$extra libpcre2"
     fi
@@ -70,7 +71,7 @@ get_https_package() {
             /^Package: / {p=$2; f=h=""}
             /^Filename: / {f=$2; sub(/^\.\//,"",f)}
             tolower($1)=="sha256sum:" {h=tolower($2)}
-            p ~ /^(liblua|libpcre2|lighttpd(-mod-(auth|authn_file|openssl|magnet))?)$/ && f && h {
+            p ~ /^(libopenssl|liblua|libpcre2|lighttpd(-mod-(auth|authn_file|openssl|magnet))?)$/ && f && h {
                 print p, f, h; p=""
             }' > "$tmp/records"
         rm -f "$tmp/index.gz"
@@ -197,6 +198,18 @@ esac
 # Provision verified binaries and local TLS once, without starting a trial server.
 if [ -n "${5:-}" ]; then
     [ "$5" = stage ] && [ "$4" = local-tls ] && [ -n "$extra" ] && [ -n "$feed" ] || fail 'Invalid stage'
+    # Scope the new ABI-compatible libraries to the WebUI process.
+    for so in libssl.so.3 libcrypto.so.3; do
+        [ -s "packages/opt/lib/$so" ] && [ ! -L "packages/opt/lib/$so" ] || fail "Missing private $so"
+    done
+    version=$(LD_LIBRARY_PATH="$tmp/packages/opt/lib:/opt/lib" openssl version) || fail 'Private OpenSSL check failed'
+    case "$version" in
+        *"Library: "*) version=${version##*Library: } ;;
+    esac
+    case "$version" in
+        "OpenSSL 3.5."*) echo "WebUI TLS: $version" ;;
+        *) fail "Expected OpenSSL 3.5 LTS, got $version" ;;
+    esac
     cp -R packages/opt "$here/runtime"
     exit 0
 fi
