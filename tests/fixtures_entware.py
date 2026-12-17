@@ -23,6 +23,14 @@ esac
         pass
     with tarfile.open(d/'liblua.ipk','w:gz') as archive:
         archive.add(d/'data.tar.gz',arcname='./data.tar.gz')
+    import subprocess
+    with tarfile.open(d/'data.tar.gz','w:gz') as data:
+        for lib in ['libssl.so.3','libcrypto.so.3']:
+            path=subprocess.check_output(['cc','-print-file-name='+lib],text=True).strip()
+            data.dereference=True
+            data.add(path,arcname='./opt/lib/'+lib)
+    with tarfile.open(d/'libopenssl.ipk','w:gz') as archive:
+        archive.add(d/'data.tar.gz',arcname='./data.tar.gz')
     index = ''
     for archive in d.glob('*.ipk'):
         filename = archive.stem + '_1.4.85-1_mipsel-3.4.ipk'
