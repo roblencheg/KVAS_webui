@@ -1,0 +1,24 @@
+name: Publish KVAS WebUI 1.0.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-1.0.0.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'roblencheg/KVAS_webui' && github.event.before == '35e6db54485f143ab42523fcc7faa0ca04ce1a4b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify installer and publish v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/contents/install.sh?ref=$GITHUB_SHA" --jq .content | base64 -d > install.sh
+          echo '7abb51bec47245700448f5930cf1db7afcba8b69db6a9d732a61963c9b80dd6d  install.sh' | sha256sum -c -
+          gh api "repos/$GH_REPO/contents/docs/release-1.0.0.md?ref=$GITHUB_SHA" --jq .content | base64 -d > notes.md
+          test -s notes.md
+          gh release create v1.0.0 --target "$GITHUB_SHA" --title 'KVAS WebUI 1.0.0' --notes-file notes.md
