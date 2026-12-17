@@ -830,7 +830,7 @@ if(live){
    const area=section('Обновление WebUI','Установлена версия 1.0.0-rc4. Проверка обращается к GitHub только по кнопке.');
    const out=area('Проверить обновления',()=>task('checkui','',d=>{
     out.replaceChildren(make('p','Версия на GitHub · '+d.version));
-    const [base,rc]=d.version.split('-rc'),parts=[...base.split('.').map(Number),rc?Number(rc):Infinity],current=[1,0,0,2],idx=parts.findIndex((v,j)=>v!==current[j]);
+    const [base,rc]=d.version.split('-rc'),parts=[...base.split('.').map(Number),rc?Number(rc):Infinity],current=[1,0,0,4],idx=parts.findIndex((v,j)=>v!==current[j]);
     if(idx<0||parts[idx]<current[idx])return;
     const link=make('a','Открыть README на GitHub');link.href='https://github.com/roblencheg/KVAS_webui#readme';link.target='_blank';link.rel='noopener noreferrer';
     out.append(link,button('Установить '+d.version,()=>{
