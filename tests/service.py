@@ -195,6 +195,13 @@ cmd_vpn_iptable_reset(){ :; }
             (d/'dnsmasq').chmod(0o700)
             dnsfile=d/'dnsmasq.d/kvas-webui.dnsmasq'
             (d/'nslookup').write_text('#!/bin/sh\necho "Name: $1"\necho "Address 1: 127.0.0.1"\nif [ ! -f '+str(dnsfile)+' ]; then echo "Address 2: 2001:db8::1"; fi\n')
+            if os.getenv('KVAS_SETUP_TEST'):
+                from wizard import run_wizard
+                service('remove')
+                run_wizard(d, name, service, kd, Plain)
+                server.shutdown()
+                plain.shutdown()
+                sys.exit(0)
             (d/'restartfail').touch()
             kd('setup',name,fail=True)
             assert not dnsfile.exists()
