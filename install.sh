@@ -1,5 +1,5 @@
 #!/bin/sh
-# KVAS WebUI 1.0.0-rc4 preview. Run from an interactive Entware shell.
+# KVAS WebUI 1.0.0 stable. Run from an interactive Entware shell.
 set -eu
 umask 077
 PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
@@ -10,14 +10,14 @@ dir=$(mktemp -d /tmp/kvas-installer.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$dir"
-base=https://raw.githubusercontent.com/roblencheg/KVAS_webui/57f04af16e26e639e659ef593678e05fc1dd5a9e/scripts
+base=https://raw.githubusercontent.com/roblencheg/KVAS_webui/e143db7e37f040f513d12bc3d7cbdde41013e9b3/scripts
 cat > hashes <<'SUM'
 b9b01881e6f72440b1a091b9966eb4bb35c0fc21f1e85e1282a43169c8b5f3ff  edit.sh
-d0face8a20dcd878b47d2ba61b273e676d8e75ba599b41de96d9fb154f2765f2  trial.sh
-3e9cd18c9c3c909515ab11d471ddb6b7d800c0b507c1a598220a7480ef1de927  snapshot.sh
+a310c04700dedb36bc4e9e74555fa6832a5bdd5338dc4743a1a55a9a3ca8bab9  trial.sh
+2079c163a23e98e869b1e6f2d2cfc4d56d8ad54729d8adecb6d85979a965b8f0  snapshot.sh
 6dc9ccbbef89719ef811a9d8ac8d7a112c4ffd0b0c373574c2b2af23cffeb45f  worker.sh
 cff9aa04f34e15eebe6b0d63bc20caec70f906cdff3c99a98267a662bd36cd56  api.lua
-c061b424a565b624307fbb001190a5d83c9d79b738f8cc2fc8180037552d460f  service.sh
+c84f01d347b41ad171214e737c8bc56e71f58b61c3519c6a865b32fe90298795  service.sh
 ea87959eb4d0405454cc4103566a9362fefe0e237f47942fd030754dd256c7b5  menu.sh
 6fafa5524b57b46ab340a8877854694a79709461704788079c4c19190029ef0b  login.html
 8a17ddceb57b287f745d14102aec6d5bbcf9ef9fbb37f6f160ff1b9dd284017d  login-response.lua
