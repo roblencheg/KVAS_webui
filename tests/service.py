@@ -43,7 +43,7 @@ if [ "$1" = -q ]"""))
     *generate_204*) echo 204;exit;;
     *raw.githubusercontent.com*) for dest do :;done
     case "$*" in
-    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc4 test\\nexit 1\\n' > "$dest";;
+    *install.sh*) printf '#!/bin/sh\\n# KVAS WebUI 1.0.0-rc5 test\\nexit 1\\n' > "$dest";;
     *broken*) exit 22;;
     *) printf '0.0.0.0 ads.example\\n127.0.0.1 second.example\\n0.0.0.0 sub.ads.example\\n' > "$dest";;esac;exit;;
     *79"""))
@@ -118,7 +118,7 @@ cmd_vpn_iptable_reset(){ :; }
         service('install')
         if old:
             login()
-            assert any(v in http() for v in ('WebUI 0.9.0','WebUI 1.0.0-rc2'))
+            assert any(v in http() for v in ('WebUI 0.9.0','WebUI 1.0.0-rc2','WebUI 1.0.0-rc3'))
             print('Before upgrade',len(http().encode()),flush=True)
             stage('scripts')
             service('update')
@@ -139,10 +139,12 @@ cmd_vpn_iptable_reset(){ :; }
             subprocess.run(['openssl','req','-new','-x509','-newkey','rsa:2048','-nodes','-keyout',str(d/'test.key'),'-out',str(d/'test.pem'),'-subj','/CN='+name,'-addext','subjectAltName=DNS:'+name],check=True,stderr=subprocess.DEVNULL)
             class Proxy(web.BaseHTTPRequestHandler):
                 proto='https'
+                rewrite=False
                 def log_message(self,*args): pass
                 def do_GET(self):
                     body=self.rfile.read(int(self.headers.get('Content-Length','0')))
                     headers=dict(self.headers)
+                    if self.rewrite: headers['Origin']='http://127.0.0.1'
                     headers['X-Forwarded-Proto']=self.proto
                     try:
                         conn=client.HTTPConnection('127.0.0.1',8788,timeout=4)
@@ -166,8 +168,16 @@ cmd_vpn_iptable_reset(){ :; }
             ctx.load_cert_chain(d/'test.pem',d/'test.key')
             server.socket=ctx.wrap_socket(server.socket,server_side=True)
             threading.Thread(target=server.serve_forever,daemon=True).start()
+            class Plain(Proxy):
+                proto='http'
+                trust=False
+                def do_GET(self):
+                    self.proto=self.headers.get('X-Forwarded-Proto','http') if self.trust else 'http'
+                    super().do_GET()
+            plain=web.ThreadingHTTPServer(('127.0.0.1',0),Plain)
+            threading.Thread(target=plain.serve_forever,daemon=True).start()
             port=str(server.server_port)
-            (d/'curl').write_text((d/'curl').read_text().replace('exec /usr/bin/curl',f'exec /usr/bin/curl --connect-to {name}:443:127.0.0.1:{port} --cacert {d}/test.pem'))
+            (d/'curl').write_text((d/'curl').read_text().replace('exec /usr/bin/curl',f'exec /usr/bin/curl --connect-to {name}:80:127.0.0.1:{plain.server_port} --connect-to {name}:443:127.0.0.1:{port} --cacert {d}/test.pem'))
             def kd(*args,fail=False):
                 r=subprocess.run([str(d/'bin-kvas-webui'),'keendns',*args],capture_output=True,text=True,env=dict(os.environ,fixtures=td),timeout=65)
                 print(args,r.stdout,r.stderr,flush=True)
@@ -185,7 +195,38 @@ cmd_vpn_iptable_reset(){ :; }
             kd('setup',name)
             assert 'local=/'+name+'/' in dnsfile.read_text()
             kd('setup',name)
-            kd('enable')
+            rule=d/'rule'
+            conf='ip http proxy kvas\n    domain ndns\n    upstream http 127.0.0.1 8788\n    ssl redirect\n    security-level private\n'
+            (d/'ndmc').write_text('''#!/bin/sh
+rule="$fixtures/rule"
+case "$2" in
+    'show running-config') cat "$rule";;
+    'ip http proxy kvas no '*) sed -i "/^    ${2##* }$/d" "$rule";;
+    'ip http proxy kvas '*) echo "    ${2##* }" >> "$rule";;
+    *) exit 1;;
+esac
+''')
+            (d/'ndmc').chmod(0o700)
+            rule.write_text(conf.replace('private','public'))
+            kd('auto',name,fail=True)
+            assert rule.read_text()==conf.replace('private','public')
+            rule.write_text(conf+'    x-real-ip\n')
+            dnsfile.unlink()
+            (d/'kvas-webui/state/dns.sha256').unlink()
+            Plain.trust=True
+            kd('auto',name,fail=True)
+            assert rule.read_text()==conf+'    x-real-ip\n'
+            assert not (d/'kvas-webui/state/keendns').exists()
+            assert not dnsfile.exists()
+            Plain.trust=False
+            kd('auto',name)
+            assert rule.read_text()==conf+'    x-real-ip\n    preserve-host\n    preserve-origin\n'
+            assert dnsfile.exists()
+            Proxy.rewrite=True
+            kd('diagnose',fail=True)
+            Proxy.rewrite=False
+            kd('diagnose')
+            service('update')
             kd('diagnose')
             login()
             assert 'data-token=' in http()
@@ -314,7 +355,7 @@ cmd_vpn_iptable_reset(){ :; }
         assert task('probe')[0]['code']=='200'
         assert task('lookup','ads.example')['ads']=='yes'
         assert task('lookup','base.example')['addresses'][0]['iface']=='nwg2'
-        assert task('checkui')['version']=='1.0.0-rc4'
+        assert task('checkui')['version']=='1.0.0-rc5'
         job('upgrade','0'*64,'failed')
         job('upgrade',task('checkui')['digest'],'restarting')
         time.sleep(4)
@@ -469,7 +510,7 @@ cmd_vpn_iptable_reset(){ :; }
                 tab.get_by_text('Показать журнал',exact=True).click()
                 tab.get_by_text('Подготовка архива',exact=False).wait_for()
                 tab.get_by_text('Проверить обновления',exact=True).click()
-                tab.get_by_text('Установить 1.0.0-rc4',exact=True).wait_for()
+                tab.get_by_text('Установить 1.0.0-rc5',exact=True).wait_for()
                 tab.on('dialog',lambda dialog:dialog.accept())
                 tab.get_by_text('Выйти',exact=True).click()
                 tab.wait_for_selector('#user')
