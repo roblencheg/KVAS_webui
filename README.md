@@ -2,7 +2,7 @@
 
 Бесплатная панель для [КВАС](https://github.com/qzeleza/kvas) на Keenetic с Entware. Независимый проект сообщества.
 
-## 1.0.0-rc3 · Кандидат в релиз
+## 1.0.0-rc4 · Кандидат в релиз
 
 [Установка и удаление](docs/service.md) · [Меню Keenetic](#меню-keenetic) · [Архивное расширение](https://raw.githubusercontent.com/roblencheg/KVAS_webui/ef41edac157234d891a06fef75b1b232fa222e94/dist/KVAS-Launcher.zip) · [Вид на телефоне](docs/phone.png)
 
@@ -12,9 +12,11 @@
 
 **Применение плана или восстановление вызывает `kvas update` и может временно прервать DNS и VPN.** Сохраните независимую копию списка. Никому не передавайте пароль панели.
 
-### HTTPS через KeenDNS в 1.0.0-rc3
+### HTTPS через KeenDNS в 1.0.0-rc4
 
-[Инструкция по подключению](docs/service.md#keendns). После установки можно включить второй вход через штатный HTTPS Keenetic. На время проверки порт 8787 остаётся доступен. Встроенный прокси настраивается вручную с запретом доступа из интернета. Для входа нужен пароль КВАС.
+[Инструкция по подключению](docs/service.md#keendns). После установки можно включить второй вход через штатный HTTPS Keenetic. На время проверки порт 8787 остаётся доступен. Создайте приватное веб-приложение `kvas` в Keenetic. Команда `kvas-webui keendns auto kvas.NAME.keenetic.pro` настроит заголовки и локальный DNS, проверит вход и отказ по HTTP, в том числе при подмене протокола. Для входа нужен пароль КВАС.
+
+При обновлении с рабочего RC3 оставьте режим `dual`. После установки запустите `kvas-webui keendns diagnose`. Повторный запуск `auto` не требуется. Для Lighttpd установщик получает отдельную копию OpenSSL 3.5 LTS из Entware. Системные пакеты не заменяются.
 
 ### Исправление в 1.0.0-rc2
 
@@ -83,7 +85,7 @@ kvas-webui menu status
 
 | Среда | Проверка |
 |---|---|
-| Keenetic MT7621, Entware mipselsf-k3.4, КВАС 1.1.8 release 2 | На KN-1011 с 0.9.0 проверены чтение источников, правило маршрутизации, внешние IP, проверка обновления и контрольные суммы копии. RC2 требует проверки на роутере. На 0.7.0 проверены переключение рекламы, импорт 101 записи и восстановление исходного списка с совпадением SHA-256. Автозапуск после перезагрузки пока не проверен |
+| Keenetic MT7621, Entware mipselsf-k3.4, КВАС 1.1.8 release 2 | На KN-1011 с 0.9.0 проверены чтение источников, правило маршрутизации, внешние IP, проверка обновления и контрольные суммы копии. На KeeneticOS 5.2 Preview проверены заголовки, вход и отказ по HTTP в RC3. RC4 пока проверена только на стенде. На 0.7.0 проверены переключение рекламы, импорт 101 записи и восстановление исходного списка с совпадением SHA-256. Автозапуск после перезагрузки пока не проверен |
 | Linux, lighttpd, Chromium | В RC2 проверены создание и скачивание архивов, отказ при повреждении, восстановление на тестовых файлах, вход по паролю, отзыв сеансов, установка, режимы импорта, групповое удаление, счётчик и переключатели на имитации служб КВАС, скачивание CA, обновление, откат при ошибке и удаление |
 | Домашняя сеть | IPv4 /24, доступ только из LAN. Не открывайте порт 8787 в интернет |
 
@@ -92,7 +94,7 @@ kvas-webui menu status
 Сначала прочитайте [требования и настройку доверия](docs/service.md). В интерактивной SSH-консоли Entware под root выполните команду со своим LAN-адресом.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/1e7607bbd36e797148e67ef855813169dadf4a05/install.sh -o "$f"; echo "8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/ebb972d72eea57a47ff1ff8350bb072076962d32/install.sh -o "$f"; echo "6e869532d94fbd9a3344f2d4c6fe66e8c3610d3ef5baccb7fcdfb30b1b8fde02  $f" | sha256sum -c -; sh "$f" install 192.168.1.1)
 ```
 
 ### Обновление панели
@@ -100,10 +102,10 @@ kvas-webui menu status
 Дождитесь завершения всех операций КВАС. На время обновления будет перезапущена служба панели. IP, логин, пароль и действующий сертификат сохраняются.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/1e7607bbd36e797148e67ef855813169dadf4a05/install.sh -o "$f"; echo "8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0  $f" | sha256sum -c -; sh "$f" update)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/ebb972d72eea57a47ff1ff8350bb072076962d32/install.sh -o "$f"; echo "6e869532d94fbd9a3344f2d4c6fe66e8c3610d3ef5baccb7fcdfb30b1b8fde02  $f" | sha256sum -c -; sh "$f" update)
 ```
 
-Начиная с 0.4.0 используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `8180b203f8bbbb51d063cb8906f4f46408030f99ad21e1d1897b811ba64e9aa0`.
+Пока RC4 находится в отдельной ветке, используйте блок выше. Команда обновления по одной контрольной сумме загружает установщик из main. После объединения веток используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `6e869532d94fbd9a3344f2d4c6fe66e8c3610d3ef5baccb7fcdfb30b1b8fde02`.
 
 ## Временная панель
 
