@@ -31,7 +31,8 @@ mkdir "$lock" 2>/dev/null || { rmdir "$work"; fail 'Другой мастер у
 created=no
 # Filter the running configuration before retaining any output.
 rule(){
-    { ndmc -c 'show running-config' && echo __KVAS_CONFIG_COMPLETE__; } | awk '
+    # Keenetic can omit the last newline. Keep the success marker on its own line.
+    { ndmc -c 'show running-config' && printf '\n__KVAS_CONFIG_COMPLETE__\n'; } | awk '
         /^__KVAS_CONFIG_COMPLETE__$/ {complete=1; next}
         /^ip http / {config=1}
         /^ip http proxy / {
@@ -40,7 +41,7 @@ rule(){
             next
         }
         /^[^[:space:]]/ {active=0}
-        active {
+        active && NF {
             $1=$1
             if($0=="security-level private" || $0=="domain ndns" ||
                $0=="upstream http 127.0.0.1 8788" || $0=="ssl redirect" ||

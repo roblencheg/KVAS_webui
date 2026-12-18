@@ -41,7 +41,12 @@ rule="$fixtures/rule"
 case "$2" in
     'opkg dns-override') touch "$fixtures/dns-on";;
     'show ndns') [ ! -f "$fixtures/no-domain" ] || exit 0; echo 'name: test'; echo 'domain: keenetic.pro';;
-    'show running-config') echo 'ip http ssl redirect'; cat "$rule";;
+    'show running-config')
+        echo 'ip http ssl redirect'
+        cat "$rule"
+        if [ -e "$fixtures/omit-lf" ]; then printf '!'; fi
+        if [ -e "$fixtures/failed-config" ]; then exit 1; fi
+        ;;
     'ip http proxy kvas security-level private')
         test ! -s "$rule"
         echo "ip http proxy kvas" > "$rule"
@@ -156,13 +161,28 @@ cp "$fixtures/conf.good" "$fixtures/kvas.conf"
     run('2\n1\ny\n',True)
     assert rule.read_text()==foreign
     rule.write_text('')
+    (d/'omit-lf').touch()
+    (d/'failed-config').touch()
+    run('2\n1\ny\n',True)
+    assert not rule.read_text() and not (d/'saved').exists()
+    (d/'failed-config').unlink()
     plain.trust=True
     run('2\n1\ny\n',True)
     assert not rule.read_text() and not (d/'dnsmasq.d/kvas-webui.dnsmasq').exists()
     assert not (d/'saved').exists()
     service('status')
-    service('remove')
     plain.trust=False
+    users=(d/'kvas-webui/state/users').read_bytes()
+    run('2\n1\ny\ny\n')
+    assert users==(d/'kvas-webui/state/users').read_bytes()
+    assert (d/'kvas-webui/state/keendns').read_text().strip()=='only '+name
+    assert 'security-level private' in rule.read_text()
+    kd('diagnose')
+    print('KeenDNS resume without final LF OK',flush=True)
+    service('remove')
+    (d/'omit-lf').unlink()
+    (d/'saved').unlink()
+    rule.write_text('')
     run('\n\ny\noperator\ny\n')
     assert (d/'saved').exists()
     assert (d/'kvas-webui/state/keendns').read_text().strip()=='only '+name
