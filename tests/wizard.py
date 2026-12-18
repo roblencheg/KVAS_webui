@@ -85,6 +85,7 @@ esac
                      SSH_CONNECTION='127.0.0.2 52500 127.0.0.1 22'),timeout=100)
         print('Wizard',result.returncode,result.stdout[-180:],result.stderr[-160:],flush=True)
         assert bool(result.returncode)==fail, result
+        return result.stdout
 
     local='\n2\ny\noperator\n'
     ctrl=d/'kvas.control'
@@ -122,7 +123,21 @@ cp "$fixtures/conf.good" "$fixtures/kvas.conf"
     (d/'no-tls').unlink()
     print('KVAS provisioning, version checks, DNS consent and TLS fallback OK',flush=True)
     run('192.168.7.1\n',True)
-    run('\n2\nn\n')
+    cancelled=run('\n2\nn\n')
+    assert 'Установить WebUI на 127.0.0.1? [Y/n]' in cancelled
+    assert 'Загрузка install.sh' not in cancelled
+    run('\n2\n',True)  # EOF must not confirm.
+    service_path=d/'service.sh'
+    original=service_path.read_text()
+    mock='hash=$(echo testpassword1234 | openssl passwd -6 -stdin)'
+    assert mock in original
+    service_path.write_text(original.replace(mock, 'echo "Verify failure" >&2; exit 1'))
+    run('\n2\n\noperator\n',True)
+    service_path.write_text(original)
+    assert not (d/'kvas-webui/current').exists()
+    assert not (d/'kvas-webui/state/users').exists()
+    assert not (d/'bin-kvas-webui').is_symlink()
+    print('Install default, cancellation, EOF and password failure OK',flush=True)
     for file in ('install.sh','service.sh'):
         run(local,True,file)
         assert not (d/'bin-kvas-webui').is_symlink()
@@ -130,7 +145,7 @@ cp "$fixtures/conf.good" "$fixtures/kvas.conf"
     for item in (ctrl,conf,d/'kvas',d/'adblock/sources.list'):
         item.unlink()
     (d/'no-tls').touch()
-    run('1\ny\n\n\ny\noperator\n')
+    run('1\ny\n\n\n\noperator\n')
     (d/'no-tls').unlink()
     assert conf.read_bytes()==(d/'conf.good').read_bytes()
     print('One-session KVAS + WebUI install OK',flush=True)

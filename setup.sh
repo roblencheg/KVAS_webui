@@ -10,7 +10,12 @@ ask(){
     IFS= read -r answer || fail 'Сеанс прерван'
 }
 yesno(){
-    ask "$1 [y/N] "
+    if [ "${2:-no}" = yes ]; then
+        ask "$1 [Y/n] "
+        [ -n "$answer" ] || return 0
+    else
+        ask "$1 [y/N] "
+    fi
     case "$answer" in y|Y|yes|да|Да|д|Д) return 0;; *) return 1;; esac
 }
 [ -t 0 ] || fail 'Нужна интерактивная SSH-консоль Entware'
@@ -299,14 +304,14 @@ while :; do
     break
 done
 if [ "$fresh" = yes ]; then
-    yesno "Установить WebUI на $ip?" || exit 0
+    yesno "Установить WebUI на $ip?" yes || exit 0
 else
     [ "$mode" != 2 ] || { echo "https://$ip:8787/kvas/"; exit 0; }
     yesno 'Подключить KeenDNS к установленной панели?' || exit 0
 fi
 if [ "$fresh" = yes ]; then
     download_webui
-    echo 'Задайте отдельный логин и пароль панели. При вводе пароля символы не отображаются.'
+    echo 'Подготовка WebUI. Дождитесь строки Login [kvas] перед вводом логина. Затем дважды введите отдельный пароль от 14 символов. Ввод пароля скрыт.'
     sh "$work/service.sh" install "$ip"
 fi
 echo "Локальная панель: https://$ip:8787/kvas/"
