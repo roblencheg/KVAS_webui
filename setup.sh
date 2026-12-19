@@ -73,8 +73,8 @@ fetch(){
 download_webui(){
     cd "$work"
     repo=https://raw.githubusercontent.com/roblencheg/KVAS_webui
-    fetch "$repo/ba305edbaaaa9ab05e65c22759bd18601bf55ab6/install.sh" install.sh
-    echo '7abb51bec47245700448f5930cf1db7afcba8b69db6a9d732a61963c9b80dd6d  install.sh' | sha256sum -c -
+    fetch "$repo/cf03c7e69e70bcd99d4d77a3291831e2d12417c6/install.sh" install.sh
+    echo 'a7feb295911d0e732f09461258b2c799b3ac46688b5adcb588e48a64b64856ac  install.sh' | sha256sum -c -
     # Reuse the pinned release manifest without altering the installed service.
     base=$(sed -n 's/^base=//p' install.sh)
     awk 'length($1)==64 && $1~/^[a-f0-9]+$/ && NF==2 {print $1 "  " $2}' install.sh > hashes
