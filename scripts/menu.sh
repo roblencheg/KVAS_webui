@@ -1,5 +1,5 @@
 #!/bin/sh
-# Optional local menu for Giga KN-1011, KeeneticOS 5.2.0.
+# Optional local menu for Giga KN-1011, KeeneticOS 5.2.x.
 set -eu
 PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 export PATH
@@ -73,12 +73,29 @@ detach
 sh /opt/etc/kvas-webui/current/service.sh status >/dev/null || fail 'KVAS WebUI stopped'
 [ -r "$info" ] && awk '$5=="/tmp" && / - tmpfs / && $4=="/"{ok=1} END{exit !ok}' "$info" || fail 'Expected /tmp tmpfs'
 [ -f "$page" ] && [ ! -L "$page" ] && [ -d "$icons" ] && [ ! -L "$icons" ] || fail 'Unexpected web root'
-[ "$(wc -c < "$page" | awk '{print $1}')" = 4756 ] && grep -Fq 'main-738F99F.js' "$page" && grep -Fq '</body>' "$page" || fail 'Unexpected UI build'
 awk -v w="$web" '$5==w || index($5,w"/")==1{bad=1} END{exit bad}' "$info" || fail 'Another overlay exists'
 digest=$(sha256sum "$page" | awk '{print $1}')
 [ "${#digest}" = 64 ] || fail 'Cannot hash original page'
+# Trust exact stock pages. A new asset ID is compatible only if restoring
+# the four asset references reproduces the known page byte for byte.
+old_ui=1b281443e47f5fdb07c18903433472e8d5c1dab8e9e94b34f1b04f795b7906a8
+new_ui=cbf3d7fba1a30522462d25a56b044a5c601c212b187851f219a74e72139e173b
+case "$digest" in
+    "$old_ui"|"$new_ui") ;;
+    *)
+        [ "$(wc -c < "$page" | awk '{print $1}')" = 4756 ] || fail 'Unexpected UI size'
+        id=$(sed -n 's/.*src="main-\([A-F0-9]*\)\.js".*/\1/p' "$page")
+        [ "${#id}" = 7 ] && grep -Fq "polyfills-$id.js" "$page" &&
+            grep -Fq "styles-$id.css" "$page" || fail 'Unexpected UI assets'
+        normalized=$(sed "s/main-$id[.]js/main-266A497.js/g;s/polyfills-$id[.]js/polyfills-266A497.js/g;s/styles-$id[.]css/styles-266A497.css/g" "$page" | sha256sum | awk '{print $1}')
+        [ "$normalized" = "$new_ui" ] || fail 'Unexpected UI build. Menu skipped' ;;
+esac
 if [ "$action" = start ]; then
-    [ "$(cat "$pref")" = "$digest" ] || fail 'Keenetic UI changed. Menu skipped'
+    saved=$(cat "$pref")
+    case "$saved:$digest" in
+        "$old_ui:$new_ui"|"$new_ui:$old_ui") ;; # verified stock upgrade or rollback
+        *) [ "$saved" = "$digest" ] || fail 'Keenetic UI changed. Check build before running kvas-webui menu enable' ;;
+    esac
 fi
 mkdir "$lock"
 : > "$lock/.kvas-webui-menu"
@@ -168,7 +185,7 @@ mount -o bind "$lock/icons" "$icons"
 [ "$(owner icons "$icons")" = ours ] && [ -r "$icons/kvas-menu-050.js" ] || fail 'Asset mount check failed'
 mount -o bind "$lock/index.html" "$page"
 [ "$(owner index.html "$page")" = ours ] && grep -Fq kvas-menu-050.js "$page" || fail 'Page mount check failed'
-if [ "$action" = enable ]; then
+if [ "$action" = enable ] || [ "$saved" != "$digest" ]; then
     echo "$digest" > "$pref.new"
     mv "$pref.new" "$pref"
 fi

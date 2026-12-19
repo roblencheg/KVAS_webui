@@ -1,5 +1,5 @@
 """Simulate two bind mounts in a disposable directory, without privileges."""
-import os, subprocess, tempfile
+import os, subprocess, tempfile, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 script=Path('scripts/menu.sh').read_text()
@@ -13,6 +13,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (icons/'favicon.ico').write_bytes(b'icon')
     page=web/'index.html'
     orig='<body><ndw-root></ndw-root><script src="main-738F99F.js"></script></body>'.ljust(4756)
+    newer='<body><ndw-root></ndw-root><link href="styles-266A497.css"><script src="polyfills-266A497.js"></script><script src="main-266A497.js"></script></body>'.ljust(4756)
+    digest=lambda html: hashlib.sha256(html.encode()).hexdigest()
+    script=script.replace('1b281443e47f5fdb07c18903433472e8d5c1dab8e9e94b34f1b04f795b7906a8',digest(orig)).replace('cbf3d7fba1a30522462d25a56b044a5c601c212b187851f219a74e72139e173b',digest(newer))
     page.write_text(orig)
     mock=script.replace('PATH=/opt/bin:',f'PATH={tmp}:/opt/bin:').replace('$(id -u)','0').replace('/usr/share/htdocs_',str(web)).replace('/proc/self/mountinfo',tmp+'/mountinfo').replace('lock=/tmp/',f'lock={tmp}/').replace('$(cat /opt/etc/kvas-webui/state/ip)','192.168.1.1').replace('/opt/etc/init.d/S99kvaswebui','true').replace('sleep 120 &','sleep 0.1 &')
     mock=mock.replace('guard=/tmp/',f'guard={tmp}/').replace('pref=/opt/etc/kvas-webui/state/menu.sha256',f'pref={tmp}/pref')
@@ -56,6 +59,30 @@ echo "off $1" >>events
     assert len(mi.read_text().splitlines())==3
     run('stop')
     assert page.read_text()==orig and mi.read_text()==initial
+    page.write_text(newer)
+    run('start',False,True)
+    assert (d/'pref').read_text().strip()==digest(orig) and mi.read_text()==initial
+    run('start')
+    assert (d/'pref').read_text().strip()==digest(newer)
+    run('stop')
+    page.write_text(orig)
+    run('start')
+    run('stop')
+    assert (d/'pref').read_text().strip()==digest(orig)
+    future=newer.replace('266A497','ABCD123')
+    for bad in (future.replace('ndw-root','bad-root'),future.replace('main-ABCD123','main-0000000')):
+        page.write_text(bad)
+        run('enable',False)
+        assert mi.read_text()==initial
+    page.write_text(future)
+    run('start',False)
+    run('enable')
+    run('stop')
+    run('start')
+    run('stop')
+    page.write_text(orig)
+    run('enable')
+    run('stop')
     page.write_text(orig.replace('body','Body'))
     run('start',False)
     assert mi.read_text()==initial
