@@ -61,7 +61,7 @@
 
 ### Меню Keenetic
 
-На Giga KN-1011 с KeeneticOS 5.2.0 и LAN-адресом 192.168.1.1 можно добавить **КВАС** сразу после «Маршрутизация». Ссылка открывает локальную панель в новой вкладке с отдельной авторизацией. Первичная установка предлагает включить меню. После обновления с ранних версий включите его вручную.
+На Giga KN-1011 с известными сборками KeeneticOS 5.2.0 и 5.2.2 и LAN-адресом 192.168.1.1 можно добавить **КВАС** сразу после «Маршрутизация». Ссылка открывает локальную панель в новой вкладке с отдельной авторизацией. Первичная установка предлагает включить меню. После обновления с ранних версий включите его вручную.
 
 ```sh
 kvas-webui menu enable
@@ -70,7 +70,7 @@ kvas-webui menu status
 
 Ожидается `enabled=yes index=ours assets=ours`. Обновите страницу Keenetic через Ctrl+F5. Для отключения выполните `kvas-webui menu disable` и перезагрузите вкладку. [Условия подключения и восстановление](docs/service.md#меню-keenetic).
 
-Пробная версия с временным пунктом и переходом проверена на KN-1011. Постоянный режим и новая позиция проверены на стенде с имитацией монтирования и меню. На роутере с RC4 после перезагрузки команда `kvas-webui menu status` подтвердила оба подключения. Переход по ссылке проверьте в своём браузере.
+Переход между двумя сборками проверен на стенде с имитацией монтирования. На 5.2.2 проверьте появление ссылки в браузере после обновления. Пробная версия с временным пунктом и переходом проверена на KN-1011. Постоянный режим и новая позиция проверены на стенде с имитацией монтирования и меню. На роутере с RC4 после перезагрузки команда `kvas-webui menu status` подтвердила оба подключения. Переход по ссылке проверьте в своём браузере.
 
 ### Архивное расширение для браузера
 
@@ -98,7 +98,7 @@ kvas-webui menu status
 На поддерживаемом Keenetic с Entware mipselsf-k3.4 подключитесь по SSH к Entware под root из домашней сети IPv4 /24. Сохраните резервную копию настроек. Для загрузки нужны интернет, curl или wget с HTTPS, mktemp и sha256sum. [Мастер](setup.sh) проверяет SHA-256 и устанавливает WebUI 1.0.0.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; u=https://raw.githubusercontent.com/roblencheg/KVAS_webui/9ce2c0220e57de967369fa2e289f1516677cb59f/setup.sh; if command -v curl >/dev/null; then curl -qfsS --retry 3 --connect-timeout 30 --max-time 120 "$u" -o "$f"; else wget -O "$f" "$u"; fi; echo "fc9606a2ff14afd8035aa14c6be67c6c66e334dd55d6d2dbf303a02e298a3621  $f" | sha256sum -c -; sh "$f")
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; u=https://raw.githubusercontent.com/roblencheg/KVAS_webui/b361203a94c457d1df60177b002db3b02dd03e66/setup.sh; if command -v curl >/dev/null; then curl -qfsS --retry 3 --connect-timeout 30 --max-time 120 "$u" -o "$f"; else wget -O "$f" "$u"; fi; echo "b49c3e4a7d76c35a863c3b1935755691482579dfd98a32b6fddc96b06a470fdc  $f" | sha256sum -c -; sh "$f")
 ```
 
 1. Если КВАС отсутствует, выберите 1 для установки 1.1.8-release_2. Штатная настройка попросит выбрать подключение и может изменить DNS, маршруты и IPv6. Мастер пропускает настройку уже готового КВАС и останавливается при другой версии.
@@ -112,10 +112,10 @@ kvas-webui menu status
 Дождитесь завершения всех операций КВАС. На время обновления будет перезапущена служба панели. IP, логин, пароль и действующий сертификат сохраняются.
 
 ```sh
-(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/ba305edbaaaa9ab05e65c22759bd18601bf55ab6/install.sh -o "$f"; echo "7abb51bec47245700448f5930cf1db7afcba8b69db6a9d732a61963c9b80dd6d  $f" | sha256sum -c -; sh "$f" update)
+(set -e; f=$(mktemp /tmp/kvas.XXXXXX); trap 'rm -f "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/roblencheg/KVAS_webui/cf03c7e69e70bcd99d4d77a3291831e2d12417c6/install.sh -o "$f"; echo "a7feb295911d0e732f09461258b2c799b3ac46688b5adcb588e48a64b64856ac  $f" | sha256sum -c -; sh "$f" update)
 ```
 
-Блок выше загружает конкретную версию. Для обновления до текущей версии из main используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `7abb51bec47245700448f5930cf1db7afcba8b69db6a9d732a61963c9b80dd6d`.
+Блок выше загружает конкретную версию. Для обновления до текущей версии из main используйте `kvas-webui update SHA256` с контрольной суммой установщика новой версии из её README. SHA-256 текущего install.sh — `a7feb295911d0e732f09461258b2c799b3ac46688b5adcb588e48a64b64856ac`.
 
 ## Временная панель
 
